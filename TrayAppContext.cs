@@ -13,6 +13,7 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly TrayPopupForm _popupMenu;
     private AboutForm? _aboutForm;
     private UpdateDialogForm? _updateForm;
+    private WebsiteCaptureForm? _websiteCaptureForm;
     private bool _isCapturing;
 
     public TrayAppContext()
@@ -23,6 +24,7 @@ public sealed class TrayAppContext : ApplicationContext
             _appIcon,
             IsStartupEnabled,
             StartCapture,
+            ShowWebsiteCapture,
             ToggleStartup,
             ShowCheckUpdates,
             ShowAbout,
@@ -31,23 +33,37 @@ public sealed class TrayAppContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = _appIcon,
-            Text = "PelShot — Press Ctrl+Shift+S to capture",
+            Text = "PelShot — Ctrl+Shift+S (Screen) | Ctrl+Shift+W (Web)",
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => StartCapture();
         _trayIcon.MouseUp += OnTrayMouseUp;
 
         _hotKey = new HotKeyManager();
-        _hotKey.HotKeyPressed += StartCapture;
+        _hotKey.HotKeyPressed += OnHotKeyPressed;
 
-        // To use PrintScreen instead, change to: _hotKey.Register(0, Keys.PrintScreen)
-        if (!_hotKey.Register(HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.S))
+        if (!_hotKey.Register(HotKeyManager.HotKeyCaptureScreen, HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.S))
         {
             MessageBox.Show(
                 "Could not register global shortcut Ctrl+Shift+S (it may already be in use by another app).\nYou can still capture by double-clicking the PelShot tray icon.",
                 "PelShot",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+        }
+
+        // Best-effort secondary shortcut for Website Capture
+        _ = _hotKey.Register(HotKeyManager.HotKeyCaptureWebsite, HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.W);
+    }
+
+    private void OnHotKeyPressed(int id)
+    {
+        if (id == HotKeyManager.HotKeyCaptureScreen)
+        {
+            StartCapture();
+        }
+        else if (id == HotKeyManager.HotKeyCaptureWebsite)
+        {
+            ShowWebsiteCapture();
         }
     }
 
@@ -83,14 +99,36 @@ public sealed class TrayAppContext : ApplicationContext
 
             if (!string.IsNullOrEmpty(overlay.StatusMessage))
             {
-                var toast = new ToastForm("PelShot", overlay.StatusMessage);
-                toast.Show();
+                ShowToast(overlay.StatusMessage);
             }
         }
         finally
         {
             _isCapturing = false;
         }
+    }
+
+    private void ShowWebsiteCapture()
+    {
+        if (_popupMenu.Visible)
+        {
+            _popupMenu.Hide();
+        }
+
+        if (_websiteCaptureForm != null && !_websiteCaptureForm.IsDisposed)
+        {
+            _websiteCaptureForm.Activate();
+            return;
+        }
+
+        _websiteCaptureForm = new WebsiteCaptureForm(_appIcon, ShowToast);
+        _websiteCaptureForm.Show();
+    }
+
+    private static void ShowToast(string message)
+    {
+        var toast = new ToastForm("PelShot", message);
+        toast.Show();
     }
 
     private static bool IsStartupEnabled()
@@ -152,6 +190,7 @@ public sealed class TrayAppContext : ApplicationContext
         _popupMenu.Dispose();
         _aboutForm?.Dispose();
         _updateForm?.Dispose();
+        _websiteCaptureForm?.Dispose();
         _hotKey.Dispose();
         Application.Exit();
     }

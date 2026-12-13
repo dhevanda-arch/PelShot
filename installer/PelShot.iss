@@ -1,5 +1,5 @@
 #define MyAppName "PelShot"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.4.0"
 #define MyAppPublisher "PelShot"
 #define MyAppExeName "PelShot.exe"
 

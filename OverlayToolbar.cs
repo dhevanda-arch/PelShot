@@ -57,14 +57,21 @@ public sealed class OverlayToolbar
         Color.FromArgb(17, 24, 39)     // Charcoal Black
     };
 
+    public static readonly float[] FontSizePresets = new float[] { 12f, 14f, 18f, 24f, 32f, 40f };
+
     private float _dpiScale = 1f;
     private readonly List<ToolbarButtonItem> _items;
 
     public Rectangle BarBounds { get; private set; }
     public Rectangle PaletteBounds { get; private set; }
+    public Rectangle FontSizePopoverBounds { get; private set; }
+
     public bool IsPaletteOpen { get; set; }
+    public bool IsFontSizePopoverOpen { get; set; }
+
     public ToolbarAction HoveredAction { get; private set; } = ToolbarAction.None;
     public int HoveredSwatchIndex { get; private set; } = -1;
+    public int HoveredFontOptionIndex { get; private set; } = -1; // 0 = '-', 1..N = presets, N+1 = '+'
 
     public OverlayToolbar()
     {
@@ -80,7 +87,7 @@ public sealed class OverlayToolbar
             new() { Action = ToolbarAction.ToolBlur, Tooltip = "Blur / Pixelate (B)" },
 
             new() { Action = ToolbarAction.ColorPicker, Tooltip = "Color Palette", IsSeparatorBefore = true },
-            new() { Action = ToolbarAction.ThicknessCycle, Tooltip = "Stroke Size (Scroll)", LogicalWidth = 48 },
+            new() { Action = ToolbarAction.ThicknessCycle, Tooltip = "Stroke Size (Click or Scroll)", LogicalWidth = 54 },
 
             new() { Action = ToolbarAction.Undo, Tooltip = "Undo (Ctrl+Z)", IsSeparatorBefore = true },
             new() { Action = ToolbarAction.Redo, Tooltip = "Redo (Ctrl+Y)" },
@@ -137,6 +144,7 @@ public sealed class OverlayToolbar
             cursorX += bw + btnGap;
         }
 
+        // Color palette popover
         var colorBtn = _items.First(i => i.Action == ToolbarAction.ColorPicker);
         int swatchCount = PresetColors.Length + 1;
         int popW = swatchCount * S(28) + S(18);
@@ -148,15 +156,32 @@ public sealed class OverlayToolbar
             popY = BarBounds.Top - popH - S(8);
         }
         PaletteBounds = new Rectangle(popX, popY, popW, popH);
+
+        // Font size popover (anchored to ThicknessCycle / Font Size button)
+        var sizeBtn = _items.First(i => i.Action == ToolbarAction.ThicknessCycle);
+        int fontOptionCount = FontSizePresets.Length + 2; // '-' + presets + '+'
+        int chipW = S(30);
+        int chipGap = S(4);
+        int fontPopW = S(16) + fontOptionCount * chipW + (fontOptionCount - 1) * chipGap;
+        int fontPopH = S(42);
+        int fontPopX = Math.Clamp(sizeBtn.Bounds.Left - fontPopW / 2 + sizeBtn.Bounds.Width / 2, margin, Math.Max(margin, viewport.Width - fontPopW - margin));
+        int fontPopY = BarBounds.Bottom + S(8);
+        if (fontPopY + fontPopH > viewport.Height - margin)
+        {
+            fontPopY = BarBounds.Top - fontPopH - S(8);
+        }
+        FontSizePopoverBounds = new Rectangle(fontPopX, fontPopY, fontPopW, fontPopH);
     }
 
     public bool UpdateHover(Point mouse)
     {
         var prevAction = HoveredAction;
         var prevSwatch = HoveredSwatchIndex;
+        var prevFontOpt = HoveredFontOptionIndex;
 
         HoveredAction = ToolbarAction.None;
         HoveredSwatchIndex = -1;
+        HoveredFontOptionIndex = -1;
 
         if (IsPaletteOpen && PaletteBounds.Contains(mouse))
         {
@@ -165,6 +190,18 @@ public sealed class OverlayToolbar
                 if (GetSwatchRect(i).Contains(mouse))
                 {
                     HoveredSwatchIndex = i;
+                    break;
+                }
+            }
+        }
+        else if (IsFontSizePopoverOpen && FontSizePopoverBounds.Contains(mouse))
+        {
+            int count = FontSizePresets.Length + 2;
+            for (int i = 0; i < count; i++)
+            {
+                if (GetFontOptionRect(i).Contains(mouse))
+                {
+                    HoveredFontOptionIndex = i;
                     break;
                 }
             }
@@ -181,12 +218,14 @@ public sealed class OverlayToolbar
             }
         }
 
-        return prevAction != HoveredAction || prevSwatch != HoveredSwatchIndex;
+        return prevAction != HoveredAction || prevSwatch != HoveredSwatchIndex || prevFontOpt != HoveredFontOptionIndex;
     }
 
     public bool HitTestAny(Point mouse)
     {
-        return BarBounds.Contains(mouse) || (IsPaletteOpen && PaletteBounds.Contains(mouse));
+        return BarBounds.Contains(mouse)
+            || (IsPaletteOpen && PaletteBounds.Contains(mouse))
+            || (IsFontSizePopoverOpen && FontSizePopoverBounds.Contains(mouse));
     }
 
     public ToolbarAction HitTestAction(Point mouse)
@@ -209,6 +248,17 @@ public sealed class OverlayToolbar
         return -1;
     }
 
+    public int HitTestFontOption(Point mouse)
+    {
+        if (!IsFontSizePopoverOpen || !FontSizePopoverBounds.Contains(mouse)) return -1;
+        int count = FontSizePresets.Length + 2;
+        for (int i = 0; i < count; i++)
+        {
+            if (GetFontOptionRect(i).Contains(mouse)) return i;
+        }
+        return -1;
+    }
+
     private Rectangle GetSwatchRect(int index)
     {
         int x = PaletteBounds.X + S(11) + index * S(28);
@@ -216,7 +266,17 @@ public sealed class OverlayToolbar
         return new Rectangle(x, y, S(22), S(22));
     }
 
-    public void Draw(Graphics g, ToolMode activeTool, Color activeColor, float strokeWidth, bool canUndo, bool canRedo, Size viewport)
+    private Rectangle GetFontOptionRect(int index)
+    {
+        int chipW = S(30);
+        int chipH = S(26);
+        int chipGap = S(4);
+        int x = FontSizePopoverBounds.X + S(8) + index * (chipW + chipGap);
+        int y = FontSizePopoverBounds.Y + (FontSizePopoverBounds.Height - chipH) / 2;
+        return new Rectangle(x, y, chipW, chipH);
+    }
+
+    public void Draw(Graphics g, ToolMode activeTool, Color activeColor, float strokeWidth, float fontSize, bool canUndo, bool canRedo, Size viewport)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
@@ -260,11 +320,12 @@ public sealed class OverlayToolbar
                 g.DrawLine(divPen, sepX, BarBounds.Top + S(11), sepX, BarBounds.Bottom - S(11));
             }
 
-            bool isActive = IsToolActive(item.Action, activeTool) ||
-                            (item.Action == ToolbarAction.ColorPicker && IsPaletteOpen);
+            bool isActive = IsToolActive(item.Action, activeTool)
+                || (item.Action == ToolbarAction.ColorPicker && IsPaletteOpen)
+                || (item.Action == ToolbarAction.ThicknessCycle && IsFontSizePopoverOpen);
             bool isHovered = HoveredAction == item.Action;
-            bool isDisabled = (item.Action == ToolbarAction.Undo && !canUndo) ||
-                              (item.Action == ToolbarAction.Redo && !canRedo);
+            bool isDisabled = (item.Action == ToolbarAction.Undo && !canUndo)
+                || (item.Action == ToolbarAction.Redo && !canRedo);
 
             if (isHovered) hoveredItem = item;
 
@@ -298,7 +359,7 @@ public sealed class OverlayToolbar
             }
 
             Color fg = isDisabled ? IconMuted : (isActive || item.IsPrimary || item.IsSuccess ? Color.White : IconColor);
-            DrawButtonContent(g, item, fg, activeColor, strokeWidth);
+            DrawButtonContent(g, item, fg, activeTool, activeColor, strokeWidth, fontSize);
         }
 
         if (IsPaletteOpen)
@@ -306,9 +367,17 @@ public sealed class OverlayToolbar
             DrawColorPopover(g, activeColor);
         }
 
-        if (hoveredItem != null && !IsPaletteOpen)
+        if (IsFontSizePopoverOpen)
         {
-            DrawTooltip(g, hoveredItem, viewport);
+            DrawFontSizePopover(g, fontSize);
+        }
+
+        if (hoveredItem != null && !IsPaletteOpen && !IsFontSizePopoverOpen)
+        {
+            string tip = hoveredItem.Action == ToolbarAction.ThicknessCycle && activeTool == ToolMode.Text
+                ? "Font Size (Click, Scroll, or Ctrl ±)"
+                : hoveredItem.Tooltip;
+            DrawTooltip(g, hoveredItem, tip, viewport);
         }
     }
 
@@ -363,10 +432,67 @@ public sealed class OverlayToolbar
         g.DrawLine(plusPen, cx, cy - arm, cx, cy + arm);
     }
 
-    private void DrawTooltip(Graphics g, ToolbarButtonItem item, Size viewport)
+    private void DrawFontSizePopover(Graphics g, float currentFontSize)
+    {
+        var shadowRect = new Rectangle(FontSizePopoverBounds.X, FontSizePopoverBounds.Y + S(4), FontSizePopoverBounds.Width, FontSizePopoverBounds.Height);
+        using (var sp = DrawingHelpers.CreateRoundedRectPath(shadowRect, S(11)))
+        using (var sb = new SolidBrush(Color.FromArgb(100, 0, 0, 0)))
+        {
+            g.FillPath(sb, sp);
+        }
+
+        using (var path = DrawingHelpers.CreateRoundedRectPath(FontSizePopoverBounds, S(10)))
+        using (var bg = new SolidBrush(BarBg))
+        using (var border = new Pen(BarBorder, 1f))
+        {
+            g.FillPath(bg, path);
+            g.DrawPath(border, path);
+        }
+
+        using var chipFont = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+
+        int totalCount = FontSizePresets.Length + 2;
+        for (int i = 0; i < totalCount; i++)
+        {
+            var r = GetFontOptionRect(i);
+            bool hovered = HoveredFontOptionIndex == i;
+            bool isMinus = i == 0;
+            bool isPlus = i == totalCount - 1;
+            bool isSelected = !isMinus && !isPlus && Math.Abs(FontSizePresets[i - 1] - currentFontSize) < 0.5f;
+
+            Color? chipBg = null;
+            if (isSelected)
+            {
+                chipBg = AccentCoral;
+            }
+            else if (hovered)
+            {
+                chipBg = HoverBg;
+            }
+            else if (isMinus || isPlus)
+            {
+                chipBg = Color.FromArgb(36, 36, 46);
+            }
+
+            if (chipBg.HasValue)
+            {
+                using var cp = DrawingHelpers.CreateRoundedRectPath(r, S(6));
+                using var cb = new SolidBrush(chipBg.Value);
+                g.FillPath(cb, cp);
+            }
+
+            string label = isMinus ? "−" : (isPlus ? "+" : $"{(int)FontSizePresets[i - 1]}");
+            Color textColor = isSelected ? Color.White : IconColor;
+            using var tb = new SolidBrush(textColor);
+            g.DrawString(label, chipFont, tb, r, sf);
+        }
+    }
+
+    private void DrawTooltip(Graphics g, ToolbarButtonItem item, string tooltipText, Size viewport)
     {
         using var font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
-        SizeF sz = g.MeasureString(item.Tooltip, font);
+        SizeF sz = g.MeasureString(tooltipText, font);
         int w = (int)Math.Ceiling(sz.Width) + S(16);
         int h = (int)Math.Ceiling(sz.Height) + S(8);
         int x = Math.Clamp(item.Bounds.X + item.Bounds.Width / 2 - w / 2, S(8), Math.Max(S(8), viewport.Width - w - S(8)));
@@ -380,7 +506,7 @@ public sealed class OverlayToolbar
         using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
         g.FillPath(bg, path);
         g.DrawPath(border, path);
-        g.DrawString(item.Tooltip, font, Brushes.White, rect, sf);
+        g.DrawString(tooltipText, font, Brushes.White, rect, sf);
     }
 
     private static bool IsToolActive(ToolbarAction action, ToolMode activeTool) => action switch
@@ -396,7 +522,7 @@ public sealed class OverlayToolbar
         _ => false
     };
 
-    private void DrawButtonContent(Graphics g, ToolbarButtonItem item, Color fg, Color activeColor, float strokeWidth)
+    private void DrawButtonContent(Graphics g, ToolbarButtonItem item, Color fg, ToolMode activeTool, Color activeColor, float strokeWidth, float fontSize)
     {
         var r = item.Bounds;
         int cx = r.X + r.Width / 2;
@@ -494,12 +620,25 @@ public sealed class OverlayToolbar
                 break;
 
             case ToolbarAction.ThicknessCycle:
+                if (activeTool == ToolMode.Text)
+                {
+                    using var font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+                    using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                    g.DrawString($"{(int)fontSize}pt", font, brush, new RectangleF(r.X + S(2), r.Y, r.Width - S(12), r.Height), sf);
+
+                    // Subtle dropdown chevron
+                    int chX = r.Right - S(10);
+                    int chY = cy - S(1);
+                    g.DrawLine(pen, chX - S(2), chY, chX, chY + S(2));
+                    g.DrawLine(pen, chX, chY + S(2), chX + S(2), chY);
+                }
+                else
                 {
                     int dot = S(Math.Clamp((int)strokeWidth + 2, 4, 11));
-                    g.FillEllipse(brush, r.X + S(8), cy - dot / 2, dot, dot);
+                    g.FillEllipse(brush, r.X + S(10), cy - dot / 2, dot, dot);
                     using var font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
                     using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-                    g.DrawString($"{(int)strokeWidth}", font, brush, new RectangleF(r.X + S(23), r.Y, r.Width - S(23), r.Height), sf);
+                    g.DrawString($"{(int)strokeWidth}", font, brush, new RectangleF(r.X + S(26), r.Y, r.Width - S(26), r.Height), sf);
                 }
                 break;
 

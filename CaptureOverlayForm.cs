@@ -32,6 +32,7 @@ public sealed class CaptureOverlayForm : Form
     private ToolMode _activeTool = ToolMode.Arrow;
     private Color _activeColor = OverlayToolbar.AccentCoral;
     private float _strokeWidth = 3f;
+    private float _fontSize = 14f;
     private AnnotationItem? _currentAnnotation;
 
     // Editable & draggable text badge state
@@ -87,6 +88,7 @@ public sealed class CaptureOverlayForm : Form
         var hitText = HitTestTextAnnotation(e.Location);
         if (hitText != null)
         {
+            _activeTool = ToolMode.Text;
             BeginEditTextAnnotation(hitText);
         }
     }
@@ -95,11 +97,7 @@ public sealed class CaptureOverlayForm : Form
     {
         if (e.Button != MouseButtons.Left) return;
 
-        if (_activeTextBox != null)
-        {
-            CommitTextAnnotation();
-        }
-
+        // 1. Handle Color popover clicks (can live-update active TextBox without closing it)
         if (_selectionReady && _toolbar.IsPaletteOpen)
         {
             int swatchIdx = _toolbar.HitTestSwatch(e.Location);
@@ -115,6 +113,8 @@ public sealed class CaptureOverlayForm : Form
                     _toolbar.IsPaletteOpen = false;
                     OpenCustomColorDialog();
                 }
+
+                ApplyLiveTextBoxStyle();
                 Invalidate();
                 return;
             }
@@ -126,12 +126,62 @@ public sealed class CaptureOverlayForm : Form
             }
         }
 
+        // 2. Handle Font Size popover clicks (can live-update active TextBox without closing it)
+        if (_selectionReady && _toolbar.IsFontSizePopoverOpen)
+        {
+            int optIdx = _toolbar.HitTestFontOption(e.Location);
+            if (optIdx >= 0)
+            {
+                int total = OverlayToolbar.FontSizePresets.Length + 2;
+                if (optIdx == 0)
+                {
+                    _fontSize = Math.Clamp(_fontSize - 2f, 10f, 48f);
+                }
+                else if (optIdx == total - 1)
+                {
+                    _fontSize = Math.Clamp(_fontSize + 2f, 10f, 48f);
+                }
+                else
+                {
+                    _fontSize = OverlayToolbar.FontSizePresets[optIdx - 1];
+                    _toolbar.IsFontSizePopoverOpen = false;
+                }
+
+                ApplyLiveTextBoxStyle();
+                Invalidate();
+                return;
+            }
+
+            if (!_toolbar.BarBounds.Contains(e.Location))
+            {
+                _toolbar.IsFontSizePopoverOpen = false;
+                Invalidate();
+            }
+        }
+
+        // 3. Handle Toolbar clicks
         if (_selectionReady && _toolbar.BarBounds.Contains(e.Location))
         {
-            HandleToolbarAction(_toolbar.HitTestAction(e.Location));
+            var action = _toolbar.HitTestAction(e.Location);
+            bool keepTextOpen = _activeTextBox != null &&
+                (action == ToolbarAction.ColorPicker || (action == ToolbarAction.ThicknessCycle && _activeTool == ToolMode.Text));
+
+            if (!keepTextOpen && _activeTextBox != null)
+            {
+                CommitTextAnnotation();
+            }
+
+            HandleToolbarAction(action);
             return;
         }
 
+        // Commit any open inline text box before canvas interaction
+        if (_activeTextBox != null)
+        {
+            CommitTextAnnotation();
+        }
+
+        // 4. Initial area selection
         if (!_selectionReady)
         {
             _isSelecting = true;
@@ -141,6 +191,7 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
+        // 5. Resize handle hit test
         var handle = HitTestHandle(e.Location);
         if (handle != ResizeHandle.None && handle != ResizeHandle.MoveSelection)
         {
@@ -150,7 +201,7 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
-        // In Select mode, check if user clicked a text badge to drag-reposition it
+        // 6. Select mode: drag text badges or move selection
         if (_activeTool == ToolMode.Select)
         {
             var hitText = HitTestTextAnnotation(e.Location);
@@ -170,11 +221,11 @@ public sealed class CaptureOverlayForm : Form
             }
         }
 
+        // 7. Start annotation inside selection
         if (_selection.Contains(e.Location))
         {
             if (_activeTool == ToolMode.Text)
             {
-                // Click an existing text badge to edit it immediately
                 var hitText = HitTestTextAnnotation(e.Location);
                 if (hitText != null)
                 {
@@ -314,8 +365,22 @@ public sealed class CaptureOverlayForm : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         if (!_selectionReady) return;
+
+        if (_activeTool == ToolMode.Text || _activeTextBox != null)
+        {
+            AdjustFontSize(e.Delta > 0 ? 2f : -2f);
+            return;
+        }
+
         float delta = e.Delta > 0 ? 1f : -1f;
         _strokeWidth = Math.Clamp(_strokeWidth + delta, 1f, 18f);
+        Invalidate();
+    }
+
+    private void AdjustFontSize(float delta)
+    {
+        _fontSize = Math.Clamp(_fontSize + delta, 10f, 48f);
+        ApplyLiveTextBoxStyle();
         Invalidate();
     }
 
@@ -333,9 +398,18 @@ public sealed class CaptureOverlayForm : Form
             case ToolbarAction.ToolBlur: _activeTool = ToolMode.Blur; break;
             case ToolbarAction.ColorPicker:
                 _toolbar.IsPaletteOpen = !_toolbar.IsPaletteOpen;
+                _toolbar.IsFontSizePopoverOpen = false;
                 break;
             case ToolbarAction.ThicknessCycle:
-                CycleThickness();
+                if (_activeTool == ToolMode.Text)
+                {
+                    _toolbar.IsFontSizePopoverOpen = !_toolbar.IsFontSizePopoverOpen;
+                    _toolbar.IsPaletteOpen = false;
+                }
+                else
+                {
+                    CycleThickness();
+                }
                 break;
             case ToolbarAction.Undo:
                 UndoAnnotation();
@@ -358,6 +432,11 @@ public sealed class CaptureOverlayForm : Form
         {
             _toolbar.IsPaletteOpen = false;
         }
+        if (action != ToolbarAction.ThicknessCycle)
+        {
+            _toolbar.IsFontSizePopoverOpen = false;
+        }
+
         Invalidate();
     }
 
@@ -386,8 +465,7 @@ public sealed class CaptureOverlayForm : Form
     {
         _editingTextItem = null;
         _textLocation = location;
-        float fontSize = Math.Clamp(11f + _strokeWidth * 1.2f, 11f, 26f);
-        OpenInlineTextBox(location, string.Empty, fontSize, _activeColor);
+        OpenInlineTextBox(location, string.Empty, _fontSize, _activeColor);
     }
 
     private void BeginEditTextAnnotation(AnnotationItem existing)
@@ -395,37 +473,45 @@ public sealed class CaptureOverlayForm : Form
         _editingTextItem = existing;
         _textLocation = existing.Start;
         _activeColor = existing.Color;
-        OpenInlineTextBox(existing.Start, existing.Text, existing.FontSize, existing.Color);
+        _fontSize = Math.Clamp(existing.FontSize, 10f, 48f);
+        OpenInlineTextBox(existing.Start, existing.Text, _fontSize, existing.Color);
         Invalidate();
     }
 
     private void OpenInlineTextBox(Point location, string initialText, float fontSize, Color badgeColor)
     {
         Color fgColor = DrawingHelpers.GetContrastTextColor(badgeColor);
+        var boxFont = new Font("Segoe UI", fontSize, FontStyle.Bold);
+        Size measured = TextRenderer.MeasureText(initialText + "   ", boxFont);
         int maxAllowedW = Math.Max(160, _selection.Right - location.X - 8);
 
         _activeTextBox = new TextBox
         {
             Location = location,
             Text = initialText,
-            Width = Math.Min(maxAllowedW, Math.Max(160, initialText.Length * 12 + 44)),
-            Font = new Font("Segoe UI", fontSize, FontStyle.Bold),
+            Width = Math.Clamp(measured.Width + 28, 160, maxAllowedW),
+            Font = boxFont,
             ForeColor = fgColor,
             BackColor = badgeColor,
             BorderStyle = BorderStyle.FixedSingle
         };
 
-        _activeTextBox.TextChanged += (_, _) =>
-        {
-            if (_activeTextBox == null) return;
-            Size measured = TextRenderer.MeasureText(_activeTextBox.Text + "   ", _activeTextBox.Font);
-            int maxW = Math.Max(160, _selection.Right - _activeTextBox.Left - 8);
-            _activeTextBox.Width = Math.Clamp(measured.Width + 24, 160, maxW);
-        };
+        _activeTextBox.TextChanged += (_, _) => UpdateActiveTextBoxBounds();
+        _activeTextBox.MouseWheel += (_, args) => AdjustFontSize(args.Delta > 0 ? 2f : -2f);
 
         _activeTextBox.KeyDown += (_, args) =>
         {
-            if (args.KeyCode == Keys.Enter)
+            if (args.Control && (args.KeyCode == Keys.Oemplus || args.KeyCode == Keys.Add))
+            {
+                args.SuppressKeyPress = true;
+                AdjustFontSize(2f);
+            }
+            else if (args.Control && (args.KeyCode == Keys.OemMinus || args.KeyCode == Keys.Subtract))
+            {
+                args.SuppressKeyPress = true;
+                AdjustFontSize(-2f);
+            }
+            else if (args.KeyCode == Keys.Enter)
             {
                 args.SuppressKeyPress = true;
                 CommitTextAnnotation();
@@ -442,11 +528,33 @@ public sealed class CaptureOverlayForm : Form
         _activeTextBox.SelectAll();
     }
 
+    private void ApplyLiveTextBoxStyle()
+    {
+        if (_activeTextBox == null) return;
+
+        var oldFont = _activeTextBox.Font;
+        _activeTextBox.Font = new Font("Segoe UI", _fontSize, FontStyle.Bold);
+        oldFont.Dispose();
+
+        _activeTextBox.BackColor = _activeColor;
+        _activeTextBox.ForeColor = DrawingHelpers.GetContrastTextColor(_activeColor);
+        UpdateActiveTextBoxBounds();
+        _activeTextBox.Focus();
+    }
+
+    private void UpdateActiveTextBoxBounds()
+    {
+        if (_activeTextBox == null) return;
+        Size measured = TextRenderer.MeasureText(_activeTextBox.Text + "   ", _activeTextBox.Font);
+        int maxW = Math.Max(160, _selection.Right - _activeTextBox.Left - 8);
+        _activeTextBox.Width = Math.Clamp(measured.Width + 28, 160, maxW);
+    }
+
     private void CommitTextAnnotation()
     {
         if (_activeTextBox == null) return;
         string text = _activeTextBox.Text.Trim();
-        float fontSize = _activeTextBox.Font.Size;
+        float fontSize = _fontSize;
 
         Controls.Remove(_activeTextBox);
         _activeTextBox.Dispose();
@@ -648,7 +756,6 @@ public sealed class CaptureOverlayForm : Form
                 DrawingHelpers.DrawAnnotation(g, item, _screenBitmap);
             }
 
-            // Show subtle edit/move hover ring around hovered text badge
             if (_hoveredTextItem != null && !ReferenceEquals(_hoveredTextItem, _editingTextItem) && _hoveredTextItem.CachedBounds.Width > 0)
             {
                 var ringRect = Rectangle.Inflate(_hoveredTextItem.CachedBounds, 3, 3);
@@ -685,6 +792,7 @@ public sealed class CaptureOverlayForm : Form
                     _activeTool,
                     _activeColor,
                     _strokeWidth,
+                    _fontSize,
                     _annotations.Count > 0,
                     _redoStack.Count > 0,
                     ClientSize);
@@ -852,9 +960,10 @@ public sealed class CaptureOverlayForm : Form
 
         if (e.KeyCode == Keys.Escape)
         {
-            if (_toolbar.IsPaletteOpen)
+            if (_toolbar.IsPaletteOpen || _toolbar.IsFontSizePopoverOpen)
             {
                 _toolbar.IsPaletteOpen = false;
+                _toolbar.IsFontSizePopoverOpen = false;
                 Invalidate();
             }
             else
@@ -869,18 +978,32 @@ public sealed class CaptureOverlayForm : Form
         if (e.Control && e.KeyCode == Keys.Z) { UndoAnnotation(); return; }
         if (e.Control && e.KeyCode == Keys.Y) { RedoAnnotation(); return; }
 
+        if (_selectionReady && _activeTool == ToolMode.Text && e.Control)
+        {
+            if (e.KeyCode == Keys.Oemplus || e.KeyCode == Keys.Add)
+            {
+                AdjustFontSize(2f);
+                return;
+            }
+            if (e.KeyCode == Keys.OemMinus || e.KeyCode == Keys.Subtract)
+            {
+                AdjustFontSize(-2f);
+                return;
+            }
+        }
+
         if (_selectionReady && !e.Control && !e.Alt)
         {
             switch (e.KeyCode)
             {
-                case Keys.V: _activeTool = ToolMode.Select; Invalidate(); break;
-                case Keys.P: _activeTool = ToolMode.Pen; Invalidate(); break;
-                case Keys.L: _activeTool = ToolMode.Line; Invalidate(); break;
-                case Keys.A: _activeTool = ToolMode.Arrow; Invalidate(); break;
-                case Keys.R: _activeTool = ToolMode.Rectangle; Invalidate(); break;
-                case Keys.H: _activeTool = ToolMode.Highlighter; Invalidate(); break;
+                case Keys.V: _activeTool = ToolMode.Select; _toolbar.IsFontSizePopoverOpen = false; Invalidate(); break;
+                case Keys.P: _activeTool = ToolMode.Pen; _toolbar.IsFontSizePopoverOpen = false; Invalidate(); break;
+                case Keys.L: _activeTool = ToolMode.Line; _toolbar.IsFontSizePopoverOpen = false; Invalidate(); break;
+                case Keys.A: _activeTool = ToolMode.Arrow; _toolbar.IsFontSizePopoverOpen = false; Invalidate(); break;
+                case Keys.R: _activeTool = ToolMode.Rectangle; _toolbar.IsFontSizePopoverOpen = false; Invalidate(); break;
+                case Keys.H: _activeTool = ToolMode.Highlighter; _toolbar.IsFontSizePopoverOpen = false; Invalidate(); break;
                 case Keys.T: _activeTool = ToolMode.Text; Invalidate(); break;
-                case Keys.B: _activeTool = ToolMode.Blur; Invalidate(); break;
+                case Keys.B: _activeTool = ToolMode.Blur; _toolbar.IsFontSizePopoverOpen = false; Invalidate(); break;
             }
         }
 

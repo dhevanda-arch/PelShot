@@ -10,10 +10,11 @@ public sealed class AboutForm : Form
     private static readonly (string Key, string Label)[] Shortcuts = new (string, string)[]
     {
         ("Ctrl + Shift + S", "Capture screen"),
+        ("Ctrl + Shift + W", "Capture website (full page)"),
         ("V / P / L / A", "Select, Pen, Line, Arrow"),
         ("R / H / T / B", "Rectangle, Highlight, Text, Blur"),
         ("Click Text", "Edit existing text label"),
-        ("Mouse Wheel", "Adjust stroke thickness"),
+        ("Scroll / Ctrl ±", "Adjust stroke & font size"),
         ("Ctrl + Z / Y", "Undo / Redo"),
         ("Ctrl + C / S", "Copy / Save PNG or JPG"),
         ("Esc", "Cancel capture")

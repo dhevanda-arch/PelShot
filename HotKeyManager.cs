@@ -5,7 +5,9 @@ namespace PelShot;
 public sealed class HotKeyManager : NativeWindow, IDisposable
 {
     private const int WmHotKey = 0x0312;
-    private const int HotKeyId = 9001;
+
+    public const int HotKeyCaptureScreen = 9001;
+    public const int HotKeyCaptureWebsite = 9002;
 
     public const uint ModAlt = 0x0001;
     public const uint ModControl = 0x0002;
@@ -17,30 +19,45 @@ public sealed class HotKeyManager : NativeWindow, IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-    public event Action? HotKeyPressed;
+    private readonly List<int> _registeredIds = new();
+
+    public event Action<int>? HotKeyPressed;
 
     public HotKeyManager()
     {
         CreateHandle(new CreateParams());
     }
 
-    public bool Register(uint modifiers, Keys key)
+    public bool Register(int id, uint modifiers, Keys key)
     {
-        return RegisterHotKey(Handle, HotKeyId, modifiers, (uint)key);
+        bool ok = RegisterHotKey(Handle, id, modifiers, (uint)key);
+        if (ok && !_registeredIds.Contains(id))
+        {
+            _registeredIds.Add(id);
+        }
+        return ok;
     }
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WmHotKey && m.WParam.ToInt32() == HotKeyId)
+        if (m.Msg == WmHotKey)
         {
-            HotKeyPressed?.Invoke();
+            int id = m.WParam.ToInt32();
+            if (_registeredIds.Contains(id))
+            {
+                HotKeyPressed?.Invoke(id);
+            }
         }
         base.WndProc(ref m);
     }
 
     public void Dispose()
     {
-        UnregisterHotKey(Handle, HotKeyId);
+        foreach (int id in _registeredIds)
+        {
+            UnregisterHotKey(Handle, id);
+        }
+        _registeredIds.Clear();
         DestroyHandle();
     }
 }

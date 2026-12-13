@@ -22,4 +22,4 @@ if (-not $iscc) {
 }
 
 & $iscc .\installer\PelShot.iss
-Write-Host "Done! Installer generated at .\dist\PelShot-Setup-2.2.0.exe" -ForegroundColor Green
+Write-Host "Done! Installer generated at .\dist\PelShot-Setup-2.4.0.exe" -ForegroundColor Green

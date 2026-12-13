@@ -4,7 +4,7 @@ namespace PelShot;
 
 public static class NativeUiHelper
 {
-    public const string AppVersion = "2.2.0";
+    public const string AppVersion = "2.4.0";
     public const string GitHubOwner = "dhevanda-arch";
     public const string GitHubRepo = "PelShot";
 
