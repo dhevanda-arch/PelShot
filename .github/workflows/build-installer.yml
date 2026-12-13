@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -71,3 +74,28 @@ jobs:
           name: PelShot-Installer
           path: dist/PelShot-Setup-*.exe
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [xml]$csproj = Get-Content "PelShot.csproj"
+          $version = $csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $tag = "v$version"
+          $installer = Get-ChildItem "dist\PelShot-Setup-*.exe" | Select-Object -First 1
+          if (-not $installer) {
+            throw "Installer .exe not found in dist/"
+          }
+          $exists = $true
+          try {
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -ne 0) { $exists = $false }
+          } catch {
+            $exists = $false
+          }
+          if ($exists) {
+            gh release upload $tag $installer.FullName --clobber
+          } else {
+            gh release create $tag $installer.FullName --title "PelShot $tag" --notes "Automated release of PelShot $tag."
+          }

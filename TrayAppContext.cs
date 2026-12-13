@@ -12,6 +12,7 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly HotKeyManager _hotKey;
     private readonly TrayPopupForm _popupMenu;
     private AboutForm? _aboutForm;
+    private UpdateDialogForm? _updateForm;
     private bool _isCapturing;
 
     public TrayAppContext()
@@ -23,6 +24,7 @@ public sealed class TrayAppContext : ApplicationContext
             IsStartupEnabled,
             StartCapture,
             ToggleStartup,
+            ShowCheckUpdates,
             ShowAbout,
             ExitApp);
 
@@ -119,6 +121,18 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
+    private void ShowCheckUpdates()
+    {
+        if (_updateForm != null && !_updateForm.IsDisposed)
+        {
+            _updateForm.Activate();
+            return;
+        }
+
+        _updateForm = new UpdateDialogForm(_appIcon, ExitApp);
+        _updateForm.Show();
+    }
+
     private void ShowAbout()
     {
         if (_aboutForm != null && !_aboutForm.IsDisposed)
@@ -127,7 +141,7 @@ public sealed class TrayAppContext : ApplicationContext
             return;
         }
 
-        _aboutForm = new AboutForm(_appIcon);
+        _aboutForm = new AboutForm(_appIcon, ShowCheckUpdates);
         _aboutForm.Show();
     }
 
@@ -137,6 +151,7 @@ public sealed class TrayAppContext : ApplicationContext
         _trayIcon.Dispose();
         _popupMenu.Dispose();
         _aboutForm?.Dispose();
+        _updateForm?.Dispose();
         _hotKey.Dispose();
         Application.Exit();
     }

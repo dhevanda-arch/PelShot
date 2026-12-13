@@ -12,6 +12,7 @@ public sealed class TrayPopupForm : Form
         None,
         Capture,
         Startup,
+        CheckUpdates,
         About,
         Exit
     }
@@ -20,13 +21,16 @@ public sealed class TrayPopupForm : Form
     private readonly Func<bool> _getStartupEnabled;
     private readonly Action _onCapture;
     private readonly Action _onToggleStartup;
+    private readonly Action _onCheckUpdates;
     private readonly Action _onAbout;
     private readonly Action _onExit;
 
-    private readonly Rectangle _captureRect;
-    private readonly Rectangle _startupRect;
-    private readonly Rectangle _aboutRect;
-    private readonly Rectangle _exitRect;
+    private float _dpiScale = 1f;
+    private Rectangle _captureRect;
+    private Rectangle _startupRect;
+    private Rectangle _updateRect;
+    private Rectangle _aboutRect;
+    private Rectangle _exitRect;
 
     private MenuRow _hoveredRow = MenuRow.None;
 
@@ -35,6 +39,7 @@ public sealed class TrayPopupForm : Form
         Func<bool> getStartupEnabled,
         Action onCapture,
         Action onToggleStartup,
+        Action onCheckUpdates,
         Action onAbout,
         Action onExit)
     {
@@ -42,22 +47,58 @@ public sealed class TrayPopupForm : Form
         _getStartupEnabled = getStartupEnabled;
         _onCapture = onCapture;
         _onToggleStartup = onToggleStartup;
+        _onCheckUpdates = onCheckUpdates;
         _onAbout = onAbout;
         _onExit = onExit;
 
+        AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
         DoubleBuffered = true;
         KeyPreview = true;
-        BackColor = Color.FromArgb(22, 22, 29);
-        Size = new Size(264, 248);
+        BackColor = Color.FromArgb(20, 20, 27);
 
-        _captureRect = new Rectangle(12, 62, Width - 24, 42);
-        _startupRect = new Rectangle(12, 114, Width - 24, 38);
-        _aboutRect = new Rectangle(12, 154, Width - 24, 36);
-        _exitRect = new Rectangle(12, 202, Width - 24, 36);
+        RecalculateLayout();
+    }
+
+    private int S(int px) => NativeUiHelper.Scale(px, _dpiScale);
+
+    private void RecalculateLayout()
+    {
+        _dpiScale = Math.Max(1f, DeviceDpi / 96f);
+
+        int w = S(304);
+        int pad = S(14);
+        int innerW = w - pad * 2;
+
+        // Clean vertical rhythm with generous breathing room
+        int headerH = S(54);
+        int y = headerH + S(12);
+
+        _captureRect = new Rectangle(pad, y, innerW, S(44));
+        y = _captureRect.Bottom + S(12);
+
+        _startupRect = new Rectangle(pad, y, innerW, S(40));
+        y = _startupRect.Bottom + S(2);
+
+        _updateRect = new Rectangle(pad, y, innerW, S(38));
+        y = _updateRect.Bottom + S(2);
+
+        _aboutRect = new Rectangle(pad, y, innerW, S(38));
+        y = _aboutRect.Bottom + S(16); // divider sits in this gap
+
+        _exitRect = new Rectangle(pad, y, innerW, S(38));
+        int h = _exitRect.Bottom + S(12);
+
+        Size = new Size(w, h);
+
+        if (IsHandleCreated)
+        {
+            using var path = DrawingHelpers.CreateRoundedRectPath(new Rectangle(0, 0, Width, Height), S(14));
+            Region = new Region(path);
+        }
     }
 
     protected override CreateParams CreateParams
@@ -73,23 +114,31 @@ public sealed class TrayPopupForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        RecalculateLayout();
         NativeUiHelper.ApplyModernWindowStyle(Handle);
-        using var path = DrawingHelpers.CreateRoundedRectPath(new Rectangle(0, 0, Width, Height), 14);
-        Region = new Region(path);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        RecalculateLayout();
+        Invalidate();
     }
 
     public void ShowAtCursor()
     {
+        RecalculateLayout();
+
         Point cursor = Cursor.Position;
         var screen = Screen.FromPoint(cursor).WorkingArea;
 
-        int x = cursor.X - Width + 28;
-        int y = cursor.Y - Height - 10;
+        int x = cursor.X - Width + S(28);
+        int y = cursor.Y - Height - S(10);
 
-        if (x < screen.Left + 8) x = screen.Left + 8;
-        if (x + Width > screen.Right - 8) x = screen.Right - Width - 8;
-        if (y < screen.Top + 8) y = cursor.Y + 12;
-        if (y + Height > screen.Bottom - 8) y = screen.Bottom - Height - 8;
+        if (x < screen.Left + S(8)) x = screen.Left + S(8);
+        if (x + Width > screen.Right - S(8)) x = screen.Right - Width - S(8);
+        if (y < screen.Top + S(8)) y = cursor.Y + S(12);
+        if (y + Height > screen.Bottom - S(8)) y = screen.Bottom - Height - S(8);
 
         Location = new Point(x, y);
         _hoveredRow = MenuRow.None;
@@ -154,6 +203,10 @@ public sealed class TrayPopupForm : Form
                 _onToggleStartup();
                 Invalidate();
                 break;
+            case MenuRow.CheckUpdates:
+                Hide();
+                BeginInvoke(_onCheckUpdates);
+                break;
             case MenuRow.About:
                 Hide();
                 BeginInvoke(_onAbout);
@@ -169,6 +222,7 @@ public sealed class TrayPopupForm : Form
     {
         if (_captureRect.Contains(p)) return MenuRow.Capture;
         if (_startupRect.Contains(p)) return MenuRow.Startup;
+        if (_updateRect.Contains(p)) return MenuRow.CheckUpdates;
         if (_aboutRect.Contains(p)) return MenuRow.About;
         if (_exitRect.Contains(p)) return MenuRow.Exit;
         return MenuRow.None;
@@ -180,60 +234,69 @@ public sealed class TrayPopupForm : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
+        // Card background & crisp 1px border
         var outer = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var path = DrawingHelpers.CreateRoundedRectPath(outer, 14))
-        using (var bg = new SolidBrush(Color.FromArgb(22, 22, 29)))
-        using (var border = new Pen(Color.FromArgb(60, 60, 74), 1f))
+        using (var path = DrawingHelpers.CreateRoundedRectPath(outer, S(14)))
+        using (var bg = new SolidBrush(Color.FromArgb(20, 20, 27)))
+        using (var border = new Pen(Color.FromArgb(56, 56, 70), 1f))
         {
             g.FillPath(bg, path);
             g.DrawPath(border, path);
         }
 
-        using (var topHighlight = new Pen(Color.FromArgb(55, 255, 255, 255), 1f))
+        // Subtle top rim highlight
+        using (var topHighlight = new Pen(Color.FromArgb(45, 255, 255, 255), 1f))
         {
-            g.DrawLine(topHighlight, 16, 1, Width - 16, 1);
+            g.DrawLine(topHighlight, S(18), 1, Width - S(18), 1);
         }
 
-        // Brand Header
-        var iconBg = new Rectangle(16, 14, 30, 30);
-        using (var iconPill = DrawingHelpers.CreateRoundedRectPath(iconBg, 8))
-        using (var pillFill = new SolidBrush(Color.FromArgb(34, 255, 84, 84)))
+        using var sfLeft = new StringFormat
         {
-            g.FillPath(pillFill, iconPill);
-        }
-        g.DrawIcon(_appIcon, new Rectangle(21, 19, 20, 20));
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap,
+            Trimming = StringTrimming.EllipsisCharacter
+        };
+        using var sfRight = new StringFormat
+        {
+            Alignment = StringAlignment.Far,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        using var sfCenter = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        // Clean Brand Header (no forced subtitle, no decorative version pill)
+        int headerH = S(54);
+        int iconSize = S(22);
+        int iconY = (headerH - iconSize) / 2;
+        g.DrawIcon(_appIcon, new Rectangle(S(18), iconY, iconSize, iconSize));
 
         using (var titleFont = new Font("Segoe UI", 10.5f, FontStyle.Bold))
         using (var titleBrush = new SolidBrush(Color.FromArgb(245, 245, 252)))
         {
-            g.DrawString("PelShot", titleFont, titleBrush, 54, 15);
+            g.DrawString("PelShot", titleFont, titleBrush, new RectangleF(S(48), 0, S(140), headerH), sfLeft);
         }
 
-        using (var subFont = new Font("Segoe UI", 7.8f, FontStyle.Regular))
-        using (var subBrush = new SolidBrush(Color.FromArgb(142, 142, 160)))
+        using (var verFont = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+        using (var verBrush = new SolidBrush(Color.FromArgb(132, 132, 152)))
         {
-            g.DrawString("Ready in background", subFont, subBrush, 54, 33);
+            g.DrawString($"v{NativeUiHelper.AppVersion}", verFont, verBrush, new RectangleF(Width - S(96), 0, S(78), headerH), sfRight);
         }
 
-        var verRect = new Rectangle(Width - 56, 19, 42, 20);
-        using (var verPath = DrawingHelpers.CreateRoundedRectPath(verRect, 10))
-        using (var verBg = new SolidBrush(Color.FromArgb(36, 36, 46)))
-        using (var verFont = new Font("Segoe UI", 7.5f, FontStyle.Bold))
-        using (var verBrush = new SolidBrush(Color.FromArgb(190, 190, 208)))
-        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+        // Hairline header divider
+        using (var divPen = new Pen(Color.FromArgb(42, 42, 54), 1f))
         {
-            g.FillPath(verBg, verPath);
-            g.DrawString("v2.1", verFont, verBrush, verRect, sf);
+            g.DrawLine(divPen, S(14), headerH, Width - S(14), headerH);
         }
 
-        using (var divPen = new Pen(Color.FromArgb(46, 46, 58), 1f))
-        {
-            g.DrawLine(divPen, 14, 52, Width - 14, 52);
-        }
-
-        // Hero Capture Button
+        // Hero Capture Button (measured shortcut badge so it NEVER wraps or overlaps)
         bool capHover = _hoveredRow == MenuRow.Capture;
-        using (var capPath = DrawingHelpers.CreateRoundedRectPath(_captureRect, 10))
+        using (var capPath = DrawingHelpers.CreateRoundedRectPath(_captureRect, S(10)))
         using (var capBrush = new LinearGradientBrush(
             _captureRect,
             capHover ? Color.FromArgb(255, 105, 105) : Color.FromArgb(255, 84, 84),
@@ -243,117 +306,138 @@ public sealed class TrayPopupForm : Form
             g.FillPath(capBrush, capPath);
         }
 
-        DrawCaptureIcon(g, _captureRect.X + 13, _captureRect.Y + 13, Color.White);
-        using (var btnFont = new Font("Segoe UI", 9.5f, FontStyle.Bold))
-        {
-            g.DrawString("Capture Screen", btnFont, Brushes.White, _captureRect.X + 36, _captureRect.Y + 12);
-        }
+        int capIconY = _captureRect.Y + (_captureRect.Height - S(16)) / 2;
+        DrawCaptureIcon(g, _captureRect.X + S(14), capIconY, Color.White);
 
-        var keyRect = new Rectangle(_captureRect.Right - 82, _captureRect.Y + 10, 72, 22);
-        using (var keyPath = DrawingHelpers.CreateRoundedRectPath(keyRect, 6))
-        using (var keyBg = new SolidBrush(Color.FromArgb(65, 0, 0, 0)))
-        using (var keyFont = new Font("Segoe UI", 7.5f, FontStyle.Bold))
-        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+        using (var keyFont = new Font("Segoe UI", 7.8f, FontStyle.Bold))
         {
-            g.FillPath(keyBg, keyPath);
-            g.DrawString("Ctrl+Shift+S", keyFont, Brushes.White, keyRect, sf);
+            const string shortcutLabel = "Ctrl+Shift+S";
+            SizeF keySz = g.MeasureString(shortcutLabel, keyFont);
+            int keyW = (int)Math.Ceiling(keySz.Width) + S(14);
+            int keyH = S(22);
+            var keyRect = new Rectangle(_captureRect.Right - keyW - S(10), _captureRect.Y + (_captureRect.Height - keyH) / 2, keyW, keyH);
+
+            using (var keyPath = DrawingHelpers.CreateRoundedRectPath(keyRect, S(6)))
+            using (var keyBg = new SolidBrush(Color.FromArgb(56, 0, 0, 0)))
+            {
+                g.FillPath(keyBg, keyPath);
+            }
+            g.DrawString(shortcutLabel, keyFont, Brushes.White, keyRect, sfCenter);
+
+            using var btnFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            int labelLeft = _captureRect.X + S(38);
+            int labelWidth = Math.Max(S(40), keyRect.Left - labelLeft - S(6));
+            g.DrawString("Capture Screen", btnFont, Brushes.White, new RectangleF(labelLeft, _captureRect.Y, labelWidth, _captureRect.Height), sfLeft);
         }
 
         // Row: Start with Windows
+        using var rowFont = new Font("Segoe UI", 9.2f, FontStyle.Regular);
+        using var rowBrush = new SolidBrush(Color.FromArgb(234, 234, 244));
+        Color mutedIcon = Color.FromArgb(176, 176, 196);
+
         DrawRowHover(g, _startupRect, _hoveredRow == MenuRow.Startup, false);
-        DrawStartupIcon(g, _startupRect.X + 12, _startupRect.Y + 11, Color.FromArgb(185, 185, 204));
-        using (var rowFont = new Font("Segoe UI", 9.2f, FontStyle.Regular))
-        using (var rowBrush = new SolidBrush(Color.FromArgb(236, 236, 244)))
-        {
-            g.DrawString("Start with Windows", rowFont, rowBrush, _startupRect.X + 36, _startupRect.Y + 10);
-        }
-        DrawToggleSwitch(g, _startupRect.Right - 44, _startupRect.Y + 9, _getStartupEnabled());
+        DrawStartupIcon(g, _startupRect.X + S(12), _startupRect.Y + (_startupRect.Height - S(16)) / 2, mutedIcon);
+        g.DrawString("Start with Windows", rowFont, rowBrush, new RectangleF(_startupRect.X + S(38), _startupRect.Y, _startupRect.Width - S(90), _startupRect.Height), sfLeft);
+        DrawToggleSwitch(g, _startupRect.Right - S(46), _startupRect.Y + (_startupRect.Height - S(20)) / 2, _getStartupEnabled());
+
+        // Row: Check for Updates
+        DrawRowHover(g, _updateRect, _hoveredRow == MenuRow.CheckUpdates, false);
+        DrawUpdateIcon(g, _updateRect.X + S(12), _updateRect.Y + (_updateRect.Height - S(16)) / 2, mutedIcon);
+        g.DrawString("Check for Updates", rowFont, rowBrush, new RectangleF(_updateRect.X + S(38), _updateRect.Y, _updateRect.Width - S(48), _updateRect.Height), sfLeft);
 
         // Row: About PelShot
         DrawRowHover(g, _aboutRect, _hoveredRow == MenuRow.About, false);
-        DrawInfoIcon(g, _aboutRect.X + 12, _aboutRect.Y + 10, Color.FromArgb(185, 185, 204));
-        using (var rowFont = new Font("Segoe UI", 9.2f, FontStyle.Regular))
-        using (var rowBrush = new SolidBrush(Color.FromArgb(236, 236, 244)))
-        {
-            g.DrawString("About PelShot", rowFont, rowBrush, _aboutRect.X + 36, _aboutRect.Y + 9);
-        }
+        DrawInfoIcon(g, _aboutRect.X + S(12), _aboutRect.Y + (_aboutRect.Height - S(16)) / 2, mutedIcon);
+        g.DrawString("About PelShot", rowFont, rowBrush, new RectangleF(_aboutRect.X + S(38), _aboutRect.Y, _aboutRect.Width - S(48), _aboutRect.Height), sfLeft);
 
-        using (var divPen = new Pen(Color.FromArgb(46, 46, 58), 1f))
+        // Hairline divider before Exit
+        int divY = _aboutRect.Bottom + S(8);
+        using (var divPen = new Pen(Color.FromArgb(42, 42, 54), 1f))
         {
-            g.DrawLine(divPen, 14, 196, Width - 14, 196);
+            g.DrawLine(divPen, S(14), divY, Width - S(14), divY);
         }
 
         // Row: Exit
         bool exitHover = _hoveredRow == MenuRow.Exit;
         DrawRowHover(g, _exitRect, exitHover, true);
-        Color exitFg = exitHover ? Color.FromArgb(255, 120, 120) : Color.FromArgb(215, 165, 168);
-        DrawExitIcon(g, _exitRect.X + 12, _exitRect.Y + 10, exitFg);
-        using (var rowFont = new Font("Segoe UI", 9.2f, FontStyle.Regular))
-        using (var exitBrush = new SolidBrush(exitFg))
-        {
-            g.DrawString("Exit PelShot", rowFont, exitBrush, _exitRect.X + 36, _exitRect.Y + 9);
-        }
+        Color exitFg = exitHover ? Color.FromArgb(255, 118, 118) : Color.FromArgb(210, 162, 166);
+        DrawExitIcon(g, _exitRect.X + S(12), _exitRect.Y + (_exitRect.Height - S(16)) / 2, exitFg);
+        using var exitBrush = new SolidBrush(exitFg);
+        g.DrawString("Exit PelShot", rowFont, exitBrush, new RectangleF(_exitRect.X + S(38), _exitRect.Y, _exitRect.Width - S(48), _exitRect.Height), sfLeft);
     }
 
-    private static void DrawRowHover(Graphics g, Rectangle rect, bool hovered, bool danger)
+    private void DrawRowHover(Graphics g, Rectangle rect, bool hovered, bool danger)
     {
         if (!hovered) return;
-        using var path = DrawingHelpers.CreateRoundedRectPath(rect, 8);
-        using var brush = new SolidBrush(danger ? Color.FromArgb(38, 255, 84, 84) : Color.FromArgb(38, 38, 49));
+        using var path = DrawingHelpers.CreateRoundedRectPath(rect, S(8));
+        using var brush = new SolidBrush(danger ? Color.FromArgb(36, 255, 84, 84) : Color.FromArgb(36, 36, 48));
         g.FillPath(brush, path);
     }
 
-    private static void DrawToggleSwitch(Graphics g, int x, int y, bool isOn)
+    private void DrawToggleSwitch(Graphics g, int x, int y, bool isOn)
     {
-        var track = new Rectangle(x, y, 34, 19);
-        using var trackPath = DrawingHelpers.CreateRoundedRectPath(track, 9);
-        using var trackBrush = new SolidBrush(isOn ? OverlayToolbar.AccentCoral : Color.FromArgb(58, 58, 72));
+        int trackW = S(36);
+        int trackH = S(20);
+        var track = new Rectangle(x, y, trackW, trackH);
+        using var trackPath = DrawingHelpers.CreateRoundedRectPath(track, trackH / 2);
+        using var trackBrush = new SolidBrush(isOn ? OverlayToolbar.AccentCoral : Color.FromArgb(56, 56, 70));
         g.FillPath(trackBrush, trackPath);
 
-        int knobX = isOn ? x + 17 : x + 2;
-        var knob = new Rectangle(knobX, y + 2, 15, 15);
+        int knobSize = S(16);
+        int pad = (trackH - knobSize) / 2;
+        int knobX = isOn ? x + trackW - knobSize - pad : x + pad;
+        var knob = new Rectangle(knobX, y + pad, knobSize, knobSize);
         using var knobBrush = new SolidBrush(Color.White);
         g.FillEllipse(knobBrush, knob);
     }
 
-    private static void DrawCaptureIcon(Graphics g, int x, int y, Color color)
+    private void DrawCaptureIcon(Graphics g, int x, int y, Color color)
     {
-        using var pen = new Pen(color, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        g.DrawLine(pen, x, y + 4, x, y);
-        g.DrawLine(pen, x, y, x + 4, y);
-        g.DrawLine(pen, x + 11, y, x + 15, y);
-        g.DrawLine(pen, x + 15, y, x + 15, y + 4);
-        g.DrawLine(pen, x, y + 11, x, y + 15);
-        g.DrawLine(pen, x, y + 15, x + 4, y + 15);
-        g.DrawLine(pen, x + 11, y + 15, x + 15, y + 15);
-        g.DrawLine(pen, x + 15, y + 15, x + 15, y + 11);
-        g.DrawEllipse(pen, x + 5, y + 5, 5, 5);
+        using var pen = new Pen(color, NativeUiHelper.ScaleF(1.7f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        int s4 = S(4), s5 = S(5), s11 = S(11), s15 = S(15);
+        g.DrawLine(pen, x, y + s4, x, y);
+        g.DrawLine(pen, x, y, x + s4, y);
+        g.DrawLine(pen, x + s11, y, x + s15, y);
+        g.DrawLine(pen, x + s15, y, x + s15, y + s4);
+        g.DrawLine(pen, x, y + s11, x, y + s15);
+        g.DrawLine(pen, x, y + s15, x + s4, y + s15);
+        g.DrawLine(pen, x + s11, y + s15, x + s15, y + s15);
+        g.DrawLine(pen, x + s15, y + s15, x + s15, y + s11);
+        g.DrawEllipse(pen, x + s5, y + s5, s5, s5);
     }
 
-    private static void DrawStartupIcon(Graphics g, int x, int y, Color color)
+    private void DrawStartupIcon(Graphics g, int x, int y, Color color)
     {
-        using var pen = new Pen(color, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        g.DrawArc(pen, x + 1, y + 2, 13, 13, -55, 290);
-        g.DrawLine(pen, x + 7.5f, y, x + 7.5f, y + 7);
+        using var pen = new Pen(color, NativeUiHelper.ScaleF(1.6f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawArc(pen, x + S(1), y + S(2), S(13), S(13), -55, 290);
+        g.DrawLine(pen, x + S(8), y, x + S(8), y + S(7));
     }
 
-    private static void DrawInfoIcon(Graphics g, int x, int y, Color color)
+    private void DrawUpdateIcon(Graphics g, int x, int y, Color color)
     {
-        using var pen = new Pen(color, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var pen = new Pen(color, NativeUiHelper.ScaleF(1.6f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawArc(pen, x + S(1), y + S(1), S(14), S(14), 35, 290);
+        g.DrawLine(pen, x + S(12), y + S(1), x + S(15), y + S(4));
+        g.DrawLine(pen, x + S(15), y + S(4), x + S(11), y + S(5));
+    }
+
+    private void DrawInfoIcon(Graphics g, int x, int y, Color color)
+    {
+        using var pen = new Pen(color, NativeUiHelper.ScaleF(1.6f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         using var brush = new SolidBrush(color);
-        g.DrawEllipse(pen, x + 1, y + 1, 14, 14);
-        g.FillEllipse(brush, x + 7, y + 4, 2.2f, 2.2f);
-        g.DrawLine(pen, x + 8, y + 8, x + 8, y + 12);
+        g.DrawEllipse(pen, x + S(1), y + S(1), S(14), S(14));
+        g.FillEllipse(brush, x + S(7), y + S(4), NativeUiHelper.ScaleF(2.2f, _dpiScale), NativeUiHelper.ScaleF(2.2f, _dpiScale));
+        g.DrawLine(pen, x + S(8), y + S(8), x + S(8), y + S(12));
     }
 
-    private static void DrawExitIcon(Graphics g, int x, int y, Color color)
+    private void DrawExitIcon(Graphics g, int x, int y, Color color)
     {
-        using var pen = new Pen(color, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-        g.DrawLine(pen, x + 6, y + 2, x + 2, y + 2);
-        g.DrawLine(pen, x + 2, y + 2, x + 2, y + 14);
-        g.DrawLine(pen, x + 2, y + 14, x + 6, y + 14);
-        g.DrawLine(pen, x + 6, y + 8, x + 14, y + 8);
-        g.DrawLine(pen, x + 11, y + 5, x + 14, y + 8);
-        g.DrawLine(pen, x + 11, y + 11, x + 14, y + 8);
+        using var pen = new Pen(color, NativeUiHelper.ScaleF(1.6f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLine(pen, x + S(6), y + S(2), x + S(2), y + S(2));
+        g.DrawLine(pen, x + S(2), y + S(2), x + S(2), y + S(14));
+        g.DrawLine(pen, x + S(2), y + S(14), x + S(6), y + S(14));
+        g.DrawLine(pen, x + S(6), y + S(8), x + S(14), y + S(8));
+        g.DrawLine(pen, x + S(11), y + S(5), x + S(14), y + S(8));
+        g.DrawLine(pen, x + S(11), y + S(11), x + S(14), y + S(8));
     }
 }

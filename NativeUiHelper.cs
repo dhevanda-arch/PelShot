@@ -4,6 +4,10 @@ namespace PelShot;
 
 public static class NativeUiHelper
 {
+    public const string AppVersion = "2.2.0";
+    public const string GitHubOwner = "dhevanda-arch";
+    public const string GitHubRepo = "PelShot";
+
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwcpRound = 2;
     private const int DwmwaUseImmersiveDarkMode = 20;
@@ -35,7 +39,7 @@ public static class NativeUiHelper
         }
         catch
         {
-            // Gracefully ignore on older Windows versions that do not support DWM corner attributes
+            // Ignore on older Windows versions that do not support DWM corner attributes
         }
     }
 
@@ -51,4 +55,8 @@ public static class NativeUiHelper
         }
         return SystemIcons.Application;
     }
+
+    public static int Scale(int logicalPx, float dpiScale) => (int)Math.Round(logicalPx * dpiScale);
+
+    public static float ScaleF(float logicalPx, float dpiScale) => logicalPx * dpiScale;
 }

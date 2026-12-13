@@ -11,24 +11,32 @@ public sealed class AboutForm : Form
     {
         ("Ctrl + Shift + S", "Capture screen"),
         ("V / P / L / A", "Select, Pen, Line, Arrow"),
-        ("R / H / T / B", "Rect, Highlight, Text, Blur"),
+        ("R / H / T / B", "Rectangle, Highlight, Text, Blur"),
+        ("Click Text", "Edit existing text label"),
         ("Mouse Wheel", "Adjust stroke thickness"),
-        ("Ctrl + Z / Y", "Undo / Redo annotation"),
+        ("Ctrl + Z / Y", "Undo / Redo"),
         ("Ctrl + C / S", "Copy / Save PNG or JPG"),
         ("Esc", "Cancel capture")
     };
 
     private readonly Icon _appIcon;
-    private readonly Rectangle _closeIconRect;
-    private readonly Rectangle _closeBtnRect;
+    private readonly Action _onCheckUpdates;
+
+    private float _dpiScale = 1f;
+    private Rectangle _closeIconRect;
+    private Rectangle _updateBtnRect;
+    private Rectangle _closeBtnRect;
 
     private bool _hoverCloseIcon;
+    private bool _hoverUpdateBtn;
     private bool _hoverCloseBtn;
 
-    public AboutForm(Icon appIcon)
+    public AboutForm(Icon appIcon, Action onCheckUpdates)
     {
         _appIcon = appIcon;
+        _onCheckUpdates = onCheckUpdates;
 
+        AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = true;
@@ -38,10 +46,34 @@ public sealed class AboutForm : Form
         Text = "About PelShot";
         Icon = appIcon;
         BackColor = Color.FromArgb(20, 20, 27);
-        Size = new Size(440, 466);
 
-        _closeIconRect = new Rectangle(Width - 42, 14, 28, 28);
-        _closeBtnRect = new Rectangle(Width - 114, Height - 52, 92, 34);
+        RecalculateLayout();
+    }
+
+    private int S(int px) => NativeUiHelper.Scale(px, _dpiScale);
+
+    private void RecalculateLayout()
+    {
+        _dpiScale = Math.Max(1f, DeviceDpi / 96f);
+
+        int w = S(490);
+        int headerBottom = S(132);
+        int listStart = headerBottom + S(42);
+        int rowHeight = S(32);
+        int listBottom = listStart + Shortcuts.Length * rowHeight;
+        int footerTop = listBottom + S(18);
+        int h = footerTop + S(62);
+
+        Size = new Size(w, h);
+        _closeIconRect = new Rectangle(Width - S(44), S(16), S(28), S(28));
+        _updateBtnRect = new Rectangle(S(28), footerTop + S(14), S(152), S(36));
+        _closeBtnRect = new Rectangle(Width - S(116), footerTop + S(14), S(88), S(36));
+
+        if (IsHandleCreated)
+        {
+            using var path = DrawingHelpers.CreateRoundedRectPath(new Rectangle(0, 0, Width, Height), S(16));
+            Region = new Region(path);
+        }
     }
 
     protected override CreateParams CreateParams
@@ -57,9 +89,15 @@ public sealed class AboutForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        RecalculateLayout();
         NativeUiHelper.ApplyModernWindowStyle(Handle);
-        using var path = DrawingHelpers.CreateRoundedRectPath(new Rectangle(0, 0, Width, Height), 16);
-        Region = new Region(path);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        RecalculateLayout();
+        Invalidate();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -75,12 +113,14 @@ public sealed class AboutForm : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         bool hi = _closeIconRect.Contains(e.Location);
+        bool hu = _updateBtnRect.Contains(e.Location);
         bool hb = _closeBtnRect.Contains(e.Location);
-        if (hi != _hoverCloseIcon || hb != _hoverCloseBtn)
+        if (hi != _hoverCloseIcon || hu != _hoverUpdateBtn || hb != _hoverCloseBtn)
         {
             _hoverCloseIcon = hi;
+            _hoverUpdateBtn = hu;
             _hoverCloseBtn = hb;
-            Cursor = (hi || hb) ? Cursors.Hand : Cursors.Default;
+            Cursor = (hi || hu || hb) ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
         base.OnMouseMove(e);
@@ -96,7 +136,13 @@ public sealed class AboutForm : Form
             return;
         }
 
-        if (e.Y < 130)
+        if (_updateBtnRect.Contains(e.Location))
+        {
+            BeginInvoke(_onCheckUpdates);
+            return;
+        }
+
+        if (e.Y < S(132))
         {
             NativeUiHelper.ReleaseCapture();
             NativeUiHelper.SendMessage(Handle, NativeUiHelper.WmNclButtonDown, NativeUiHelper.HtCaption, 0);
@@ -110,34 +156,35 @@ public sealed class AboutForm : Form
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
         var outer = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var path = DrawingHelpers.CreateRoundedRectPath(outer, 16))
+        using (var path = DrawingHelpers.CreateRoundedRectPath(outer, S(16)))
         using (var bg = new SolidBrush(Color.FromArgb(20, 20, 27)))
-        using (var border = new Pen(Color.FromArgb(58, 58, 72), 1f))
+        using (var border = new Pen(Color.FromArgb(56, 56, 70), 1f))
         {
             g.FillPath(bg, path);
             g.DrawPath(border, path);
         }
 
-        // Subtle coral ambient glow behind hero logo
-        var glowRect = new Rectangle(Width / 2 - 90, -24, 180, 150);
+        // Subtle ambient glow behind brand header
+        var glowRect = new Rectangle(Width / 2 - S(110), -S(40), S(220), S(160));
         using (var glowPath = new GraphicsPath())
         {
             glowPath.AddEllipse(glowRect);
             using var pgb = new PathGradientBrush(glowPath)
             {
-                CenterColor = Color.FromArgb(46, 255, 84, 84),
+                CenterColor = Color.FromArgb(36, 255, 84, 84),
                 SurroundColors = new Color[] { Color.FromArgb(0, 255, 84, 84) }
             };
             g.FillEllipse(pgb, glowRect);
         }
 
+        // Top-right close icon
         if (_hoverCloseIcon)
         {
-            using var hoverPath = DrawingHelpers.CreateRoundedRectPath(_closeIconRect, 8);
-            using var hoverBrush = new SolidBrush(Color.FromArgb(46, 46, 58));
+            using var hoverPath = DrawingHelpers.CreateRoundedRectPath(_closeIconRect, S(8));
+            using var hoverBrush = new SolidBrush(Color.FromArgb(42, 42, 54));
             g.FillPath(hoverBrush, hoverPath);
         }
-        using (var xPen = new Pen(_hoverCloseIcon ? Color.White : Color.FromArgb(160, 160, 178), 1.8f)
+        using (var xPen = new Pen(_hoverCloseIcon ? Color.White : Color.FromArgb(152, 152, 172), NativeUiHelper.ScaleF(1.7f, _dpiScale))
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round
@@ -145,94 +192,106 @@ public sealed class AboutForm : Form
         {
             int cx = _closeIconRect.X + _closeIconRect.Width / 2;
             int cy = _closeIconRect.Y + _closeIconRect.Height / 2;
-            g.DrawLine(xPen, cx - 5, cy - 5, cx + 5, cy + 5);
-            g.DrawLine(xPen, cx + 5, cy - 5, cx - 5, cy + 5);
+            int arm = S(5);
+            g.DrawLine(xPen, cx - arm, cy - arm, cx + arm, cy + arm);
+            g.DrawLine(xPen, cx + arm, cy - arm, cx - arm, cy + arm);
         }
 
-        var badgeRect = new Rectangle(Width / 2 - 28, 26, 56, 56);
-        using (var badgePath = DrawingHelpers.CreateRoundedRectPath(badgeRect, 15))
-        using (var badgeBg = new SolidBrush(Color.FromArgb(32, 32, 42)))
-        using (var badgeBorder = new Pen(Color.FromArgb(95, 255, 84, 84), 1.2f))
+        using var sfCenter = new StringFormat
         {
-            g.FillPath(badgeBg, badgePath);
-            g.DrawPath(badgeBorder, badgePath);
-        }
-        g.DrawIcon(_appIcon, new Rectangle(badgeRect.X + 12, badgeRect.Y + 12, 32, 32));
-
-        using (var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+        using var sfLeft = new StringFormat
         {
-            using var titleFont = new Font("Segoe UI", 16f, FontStyle.Bold);
-            using var titleBrush = new SolidBrush(Color.FromArgb(246, 246, 252));
-            g.DrawString("PelShot", titleFont, titleBrush, new RectangleF(0, 90, Width, 28), sfCenter);
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap,
+            Trimming = StringTrimming.EllipsisCharacter
+        };
 
-            var verPill = new Rectangle(Width / 2 - 46, 122, 92, 22);
-            using var verPath = DrawingHelpers.CreateRoundedRectPath(verPill, 11);
-            using var verBg = new SolidBrush(Color.FromArgb(34, 255, 84, 84));
-            using var verBorder = new Pen(Color.FromArgb(110, 255, 84, 84), 1f);
-            using var verFont = new Font("Segoe UI", 8f, FontStyle.Bold);
-            using var verText = new SolidBrush(Color.FromArgb(255, 130, 130));
-            g.FillPath(verBg, verPath);
-            g.DrawPath(verBorder, verPath);
-            g.DrawString("Version 2.1.0", verFont, verText, verPill, sfCenter);
+        // Clean Brand Header (no unnecessary nested icon box, no decorative pills, no filler tagline)
+        int logoSize = S(36);
+        g.DrawIcon(_appIcon, new Rectangle((Width - logoSize) / 2, S(24), logoSize, logoSize));
 
-            using var tagFont = new Font("Segoe UI", 9f, FontStyle.Regular);
-            using var tagBrush = new SolidBrush(Color.FromArgb(156, 156, 176));
-            g.DrawString("Fast, lightweight screenshot & annotation tool for Windows", tagFont, tagBrush, new RectangleF(20, 150, Width - 40, 22), sfCenter);
+        using (var titleFont = new Font("Segoe UI", 15f, FontStyle.Bold))
+        using (var titleBrush = new SolidBrush(Color.FromArgb(246, 246, 252)))
+        {
+            g.DrawString("PelShot", titleFont, titleBrush, new RectangleF(S(24), S(68), Width - S(48), S(30)), sfCenter);
         }
 
-        // Shortcuts elevated card
-        var cardRect = new Rectangle(22, 184, Width - 44, 214);
-        using (var cardPath = DrawingHelpers.CreateRoundedRectPath(cardRect, 12))
-        using (var cardBg = new SolidBrush(Color.FromArgb(28, 28, 37)))
-        using (var cardBorder = new Pen(Color.FromArgb(48, 48, 62), 1f))
+        using (var metaFont = new Font("Segoe UI", 9f, FontStyle.Regular))
+        using (var metaBrush = new SolidBrush(Color.FromArgb(148, 148, 168)))
         {
-            g.FillPath(cardBg, cardPath);
-            g.DrawPath(cardBorder, cardPath);
+            g.DrawString($"Version {NativeUiHelper.AppVersion}  •  Windows .NET 8", metaFont, metaBrush, new RectangleF(S(24), S(98), Width - S(48), S(22)), sfCenter);
+        }
+
+        // Open Shortcuts Section (clean hairline dividers & generous whitespace — no boxy carditis)
+        int headerBottom = S(132);
+        using (var divPen = new Pen(Color.FromArgb(40, 40, 52), 1f))
+        {
+            g.DrawLine(divPen, S(28), headerBottom, Width - S(28), headerBottom);
         }
 
         using (var secFont = new Font("Segoe UI", 8f, FontStyle.Bold))
-        using (var secBrush = new SolidBrush(Color.FromArgb(136, 136, 156)))
+        using (var secBrush = new SolidBrush(Color.FromArgb(132, 132, 154)))
         {
-            g.DrawString("KEYBOARD SHORTCUTS", secFont, secBrush, cardRect.X + 14, cardRect.Y + 12);
+            g.DrawString("KEYBOARD SHORTCUTS", secFont, secBrush, new RectangleF(S(28), headerBottom + S(14), Width - S(56), S(20)), sfLeft);
         }
 
-        int rowY = cardRect.Y + 34;
-        using var keyFont = new Font("Segoe UI", 8f, FontStyle.Bold);
-        using var descFont = new Font("Segoe UI", 8.8f, FontStyle.Regular);
-        using var descBrush = new SolidBrush(Color.FromArgb(224, 224, 236));
-        using var keyBrush = new SolidBrush(Color.FromArgb(242, 242, 250));
-        using var sfMid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        int listStart = headerBottom + S(42);
+        int rowHeight = S(32);
+        int keyColW = S(162);
+        int descLeft = S(28) + keyColW + S(14);
+        int descW = Width - descLeft - S(28);
+
+        using var keyFont = new Font("Consolas", 9f, FontStyle.Bold);
+        using var descFont = new Font("Segoe UI", 9f, FontStyle.Regular);
+        using var keyBrush = new SolidBrush(Color.FromArgb(240, 240, 248));
+        using var descBrush = new SolidBrush(Color.FromArgb(182, 182, 202));
+        using var rowDivPen = new Pen(Color.FromArgb(24, 255, 255, 255), 1f);
 
         for (int i = 0; i < Shortcuts.Length; i++)
         {
             var (keyText, descText) = Shortcuts[i];
+            int y = listStart + i * rowHeight;
 
-            var keyPill = new Rectangle(cardRect.X + 14, rowY, 124, 20);
-            using (var kp = DrawingHelpers.CreateRoundedRectPath(keyPill, 6))
-            using (var kbg = new SolidBrush(Color.FromArgb(42, 42, 54)))
-            using (var kb = new Pen(Color.FromArgb(64, 64, 80), 1f))
+            g.DrawString(keyText, keyFont, keyBrush, new RectangleF(S(28), y, keyColW, rowHeight), sfLeft);
+            g.DrawString(descText, descFont, descBrush, new RectangleF(descLeft, y, descW, rowHeight), sfLeft);
+
+            if (i < Shortcuts.Length - 1)
             {
-                g.FillPath(kbg, kp);
-                g.DrawPath(kb, kp);
+                g.DrawLine(rowDivPen, S(28), y + rowHeight, Width - S(28), y + rowHeight);
             }
-            g.DrawString(keyText, keyFont, keyBrush, keyPill, sfMid);
-            g.DrawString(descText, descFont, descBrush, cardRect.X + 150, rowY + 2);
-
-            rowY += 25;
         }
 
-        using (var footFont = new Font("Segoe UI", 8.2f, FontStyle.Regular))
-        using (var footBrush = new SolidBrush(Color.FromArgb(124, 124, 144)))
+        // Footer divider & buttons
+        int footerTop = listStart + Shortcuts.Length * rowHeight + S(18);
+        using (var divPen = new Pen(Color.FromArgb(40, 40, 52), 1f))
         {
-            g.DrawString("Windows  •  .NET 8  •  Native WinForms", footFont, footBrush, 24, Height - 42);
+            g.DrawLine(divPen, S(28), footerTop, Width - S(28), footerTop);
         }
 
-        using (var btnPath = DrawingHelpers.CreateRoundedRectPath(_closeBtnRect, 9))
+        // Secondary button: Check for Updates
+        using (var upPath = DrawingHelpers.CreateRoundedRectPath(_updateBtnRect, S(9)))
+        using (var upBg = new SolidBrush(_hoverUpdateBtn ? Color.FromArgb(44, 44, 58) : Color.FromArgb(30, 30, 40)))
+        using (var upBorder = new Pen(_hoverUpdateBtn ? Color.FromArgb(95, 95, 118) : Color.FromArgb(62, 62, 78), 1f))
+        using (var btnFont = new Font("Segoe UI", 9f, FontStyle.Bold))
+        using (var upText = new SolidBrush(Color.FromArgb(236, 236, 246)))
+        {
+            g.FillPath(upBg, upPath);
+            g.DrawPath(upBorder, upPath);
+            g.DrawString("Check for Updates", btnFont, upText, _updateBtnRect, sfCenter);
+        }
+
+        // Primary button: Close
+        using (var btnPath = DrawingHelpers.CreateRoundedRectPath(_closeBtnRect, S(9)))
         using (var btnBrush = new SolidBrush(_hoverCloseBtn ? Color.FromArgb(255, 105, 105) : OverlayToolbar.AccentCoral))
-        using (var btnFont = new Font("Segoe UI", 9.2f, FontStyle.Bold))
+        using (var btnFont = new Font("Segoe UI", 9f, FontStyle.Bold))
         {
             g.FillPath(btnBrush, btnPath);
-            g.DrawString("Close", btnFont, Brushes.White, _closeBtnRect, sfMid);
+            g.DrawString("Close", btnFont, Brushes.White, _closeBtnRect, sfCenter);
         }
     }
 }

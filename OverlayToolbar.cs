@@ -32,7 +32,7 @@ public sealed class ToolbarButtonItem
     public bool IsPrimary { get; init; }
     public bool IsDanger { get; init; }
     public bool IsSuccess { get; init; }
-    public int Width { get; init; } = 36;
+    public int LogicalWidth { get; init; } = 36;
 }
 
 public sealed class OverlayToolbar
@@ -57,12 +57,7 @@ public sealed class OverlayToolbar
         Color.FromArgb(17, 24, 39)     // Charcoal Black
     };
 
-    private const int PaddingX = 9;
-    private const int PaddingY = 7;
-    private const int BtnHeight = 34;
-    private const int BtnGap = 3;
-    private const int SepWidth = 11;
-
+    private float _dpiScale = 1f;
     private readonly List<ToolbarButtonItem> _items;
 
     public Rectangle BarBounds { get; private set; }
@@ -81,64 +76,76 @@ public sealed class OverlayToolbar
             new() { Action = ToolbarAction.ToolArrow, Tooltip = "Arrow (A)" },
             new() { Action = ToolbarAction.ToolRectangle, Tooltip = "Rectangle (R)" },
             new() { Action = ToolbarAction.ToolHighlighter, Tooltip = "Highlighter (H)" },
-            new() { Action = ToolbarAction.ToolText, Tooltip = "Text (T)" },
+            new() { Action = ToolbarAction.ToolText, Tooltip = "Text Badge (T) — Click existing to edit" },
             new() { Action = ToolbarAction.ToolBlur, Tooltip = "Blur / Pixelate (B)" },
 
             new() { Action = ToolbarAction.ColorPicker, Tooltip = "Color Palette", IsSeparatorBefore = true },
-            new() { Action = ToolbarAction.ThicknessCycle, Tooltip = "Stroke Size (Scroll)", Width = 46 },
+            new() { Action = ToolbarAction.ThicknessCycle, Tooltip = "Stroke Size (Scroll)", LogicalWidth = 48 },
 
             new() { Action = ToolbarAction.Undo, Tooltip = "Undo (Ctrl+Z)", IsSeparatorBefore = true },
             new() { Action = ToolbarAction.Redo, Tooltip = "Redo (Ctrl+Y)" },
 
-            new() { Action = ToolbarAction.Copy, Tooltip = "Copy to Clipboard (Ctrl+C)", IsSeparatorBefore = true, IsPrimary = true, Width = 74 },
-            new() { Action = ToolbarAction.Save, Tooltip = "Save Image (Ctrl+S)", IsSuccess = true, Width = 72 },
+            new() { Action = ToolbarAction.Copy, Tooltip = "Copy to Clipboard (Ctrl+C)", IsSeparatorBefore = true, IsPrimary = true, LogicalWidth = 78 },
+            new() { Action = ToolbarAction.Save, Tooltip = "Save Image (Ctrl+S)", IsSuccess = true, LogicalWidth = 76 },
             new() { Action = ToolbarAction.Cancel, Tooltip = "Cancel (Esc)", IsDanger = true }
         };
     }
 
-    public void LayoutForSelection(Rectangle selection, Size viewport)
+    private int S(int px) => NativeUiHelper.Scale(px, _dpiScale);
+
+    public void LayoutForSelection(Rectangle selection, Size viewport, float dpiScale)
     {
-        int totalWidth = PaddingX * 2;
+        _dpiScale = Math.Max(1f, dpiScale);
+
+        int padX = S(9);
+        int padY = S(7);
+        int btnH = S(34);
+        int btnGap = S(3);
+        int sepW = S(11);
+
+        int totalWidth = padX * 2;
         for (int i = 0; i < _items.Count; i++)
         {
-            if (_items[i].IsSeparatorBefore) totalWidth += SepWidth;
-            totalWidth += _items[i].Width;
-            if (i < _items.Count - 1) totalWidth += BtnGap;
+            if (_items[i].IsSeparatorBefore) totalWidth += sepW;
+            totalWidth += S(_items[i].LogicalWidth);
+            if (i < _items.Count - 1) totalWidth += btnGap;
         }
 
-        int totalHeight = BtnHeight + PaddingY * 2;
-        int x = Math.Clamp(selection.Right - totalWidth, 12, Math.Max(12, viewport.Width - totalWidth - 12));
-        int y = selection.Bottom + 12;
+        int totalHeight = btnH + padY * 2;
+        int margin = S(12);
+        int x = Math.Clamp(selection.Right - totalWidth, margin, Math.Max(margin, viewport.Width - totalWidth - margin));
+        int y = selection.Bottom + margin;
 
-        if (y + totalHeight > viewport.Height - 12)
+        if (y + totalHeight > viewport.Height - margin)
         {
-            y = selection.Top - totalHeight - 12;
+            y = selection.Top - totalHeight - margin;
         }
-        if (y < 12)
+        if (y < margin)
         {
-            y = Math.Max(12, selection.Bottom - totalHeight - 12);
+            y = Math.Max(margin, selection.Bottom - totalHeight - margin);
         }
 
         BarBounds = new Rectangle(x, y, totalWidth, totalHeight);
 
-        int cursorX = x + PaddingX;
-        int cursorY = y + PaddingY;
+        int cursorX = x + padX;
+        int cursorY = y + padY;
         foreach (var item in _items)
         {
-            if (item.IsSeparatorBefore) cursorX += SepWidth;
-            item.Bounds = new Rectangle(cursorX, cursorY, item.Width, BtnHeight);
-            cursorX += item.Width + BtnGap;
+            if (item.IsSeparatorBefore) cursorX += sepW;
+            int bw = S(item.LogicalWidth);
+            item.Bounds = new Rectangle(cursorX, cursorY, bw, btnH);
+            cursorX += bw + btnGap;
         }
 
         var colorBtn = _items.First(i => i.Action == ToolbarAction.ColorPicker);
         int swatchCount = PresetColors.Length + 1;
-        int popW = swatchCount * 28 + 18;
-        int popH = 42;
-        int popX = Math.Clamp(colorBtn.Bounds.Left - popW / 2 + colorBtn.Bounds.Width / 2, 12, Math.Max(12, viewport.Width - popW - 12));
-        int popY = BarBounds.Bottom + 8;
-        if (popY + popH > viewport.Height - 12)
+        int popW = swatchCount * S(28) + S(18);
+        int popH = S(42);
+        int popX = Math.Clamp(colorBtn.Bounds.Left - popW / 2 + colorBtn.Bounds.Width / 2, margin, Math.Max(margin, viewport.Width - popW - margin));
+        int popY = BarBounds.Bottom + S(8);
+        if (popY + popH > viewport.Height - margin)
         {
-            popY = BarBounds.Top - popH - 8;
+            popY = BarBounds.Top - popH - S(8);
         }
         PaletteBounds = new Rectangle(popX, popY, popW, popH);
     }
@@ -204,9 +211,9 @@ public sealed class OverlayToolbar
 
     private Rectangle GetSwatchRect(int index)
     {
-        int x = PaletteBounds.X + 11 + index * 28;
-        int y = PaletteBounds.Y + 10;
-        return new Rectangle(x, y, 22, 22);
+        int x = PaletteBounds.X + S(11) + index * S(28);
+        int y = PaletteBounds.Y + S(10);
+        return new Rectangle(x, y, S(22), S(22));
     }
 
     public void Draw(Graphics g, ToolMode activeTool, Color activeColor, float strokeWidth, bool canUndo, bool canRedo, Size viewport)
@@ -214,21 +221,21 @@ public sealed class OverlayToolbar
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-        var shadowOuter = new Rectangle(BarBounds.X - 2, BarBounds.Y + 6, BarBounds.Width + 4, BarBounds.Height + 2);
-        using (var sp1 = DrawingHelpers.CreateRoundedRectPath(shadowOuter, 14))
+        var shadowOuter = new Rectangle(BarBounds.X - S(2), BarBounds.Y + S(6), BarBounds.Width + S(4), BarBounds.Height + S(2));
+        using (var sp1 = DrawingHelpers.CreateRoundedRectPath(shadowOuter, S(14)))
         using (var sb1 = new SolidBrush(Color.FromArgb(65, 0, 0, 0)))
         {
             g.FillPath(sb1, sp1);
         }
 
-        var shadowInner = new Rectangle(BarBounds.X, BarBounds.Y + 3, BarBounds.Width, BarBounds.Height);
-        using (var sp2 = DrawingHelpers.CreateRoundedRectPath(shadowInner, 13))
+        var shadowInner = new Rectangle(BarBounds.X, BarBounds.Y + S(3), BarBounds.Width, BarBounds.Height);
+        using (var sp2 = DrawingHelpers.CreateRoundedRectPath(shadowInner, S(13)))
         using (var sb2 = new SolidBrush(Color.FromArgb(95, 0, 0, 0)))
         {
             g.FillPath(sb2, sp2);
         }
 
-        using (var barPath = DrawingHelpers.CreateRoundedRectPath(BarBounds, 12))
+        using (var barPath = DrawingHelpers.CreateRoundedRectPath(BarBounds, S(12)))
         using (var bgBrush = new SolidBrush(BarBg))
         using (var borderPen = new Pen(BarBorder, 1f))
         {
@@ -238,18 +245,19 @@ public sealed class OverlayToolbar
 
         using (var rimPen = new Pen(Color.FromArgb(42, 255, 255, 255), 1f))
         {
-            g.DrawLine(rimPen, BarBounds.Left + 14, BarBounds.Top + 1, BarBounds.Right - 14, BarBounds.Top + 1);
+            g.DrawLine(rimPen, BarBounds.Left + S(14), BarBounds.Top + 1, BarBounds.Right - S(14), BarBounds.Top + 1);
         }
 
         ToolbarButtonItem? hoveredItem = null;
+        int sepW = S(11);
 
         foreach (var item in _items)
         {
             if (item.IsSeparatorBefore)
             {
-                int sepX = item.Bounds.Left - SepWidth / 2 - 1;
+                int sepX = item.Bounds.Left - sepW / 2 - 1;
                 using var divPen = new Pen(DividerColor, 1f);
-                g.DrawLine(divPen, sepX, BarBounds.Top + 11, sepX, BarBounds.Bottom - 11);
+                g.DrawLine(divPen, sepX, BarBounds.Top + S(11), sepX, BarBounds.Bottom - S(11));
             }
 
             bool isActive = IsToolActive(item.Action, activeTool) ||
@@ -284,7 +292,7 @@ public sealed class OverlayToolbar
 
             if (fill.HasValue)
             {
-                using var btnPath = DrawingHelpers.CreateRoundedRectPath(item.Bounds, 8);
+                using var btnPath = DrawingHelpers.CreateRoundedRectPath(item.Bounds, S(8));
                 using var btnBrush = new SolidBrush(fill.Value);
                 g.FillPath(btnBrush, btnPath);
             }
@@ -306,14 +314,14 @@ public sealed class OverlayToolbar
 
     private void DrawColorPopover(Graphics g, Color activeColor)
     {
-        var shadowRect = new Rectangle(PaletteBounds.X, PaletteBounds.Y + 4, PaletteBounds.Width, PaletteBounds.Height);
-        using (var sp = DrawingHelpers.CreateRoundedRectPath(shadowRect, 11))
+        var shadowRect = new Rectangle(PaletteBounds.X, PaletteBounds.Y + S(4), PaletteBounds.Width, PaletteBounds.Height);
+        using (var sp = DrawingHelpers.CreateRoundedRectPath(shadowRect, S(11)))
         using (var sb = new SolidBrush(Color.FromArgb(100, 0, 0, 0)))
         {
             g.FillPath(sb, sp);
         }
 
-        using (var path = DrawingHelpers.CreateRoundedRectPath(PaletteBounds, 10))
+        using (var path = DrawingHelpers.CreateRoundedRectPath(PaletteBounds, S(10)))
         using (var bg = new SolidBrush(BarBg))
         using (var border = new Pen(BarBorder, 1f))
         {
@@ -329,7 +337,7 @@ public sealed class OverlayToolbar
 
             if (selected || hovered)
             {
-                var ring = Rectangle.Inflate(r, 2, 2);
+                var ring = Rectangle.Inflate(r, S(2), S(2));
                 using var ringPen = new Pen(selected ? Color.White : Color.FromArgb(165, 255, 255, 255), 1.6f);
                 g.DrawEllipse(ringPen, ring);
             }
@@ -347,30 +355,32 @@ public sealed class OverlayToolbar
             g.FillEllipse(bg, customRect);
             g.DrawEllipse(border, customRect);
         }
-        using var plusPen = new Pen(Color.White, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var plusPen = new Pen(Color.White, NativeUiHelper.ScaleF(1.7f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         int cx = customRect.X + customRect.Width / 2;
         int cy = customRect.Y + customRect.Height / 2;
-        g.DrawLine(plusPen, cx - 4, cy, cx + 4, cy);
-        g.DrawLine(plusPen, cx, cy - 4, cx, cy + 4);
+        int arm = S(4);
+        g.DrawLine(plusPen, cx - arm, cy, cx + arm, cy);
+        g.DrawLine(plusPen, cx, cy - arm, cx, cy + arm);
     }
 
-    private static void DrawTooltip(Graphics g, ToolbarButtonItem item, Size viewport)
+    private void DrawTooltip(Graphics g, ToolbarButtonItem item, Size viewport)
     {
         using var font = new Font("Segoe UI", 8.3f, FontStyle.Regular);
         SizeF sz = g.MeasureString(item.Tooltip, font);
-        int w = (int)Math.Ceiling(sz.Width) + 16;
-        int h = (int)Math.Ceiling(sz.Height) + 8;
-        int x = Math.Clamp(item.Bounds.X + item.Bounds.Width / 2 - w / 2, 8, Math.Max(8, viewport.Width - w - 8));
-        int y = item.Bounds.Top - h - 12;
-        if (y < 8) y = item.Bounds.Bottom + 12;
+        int w = (int)Math.Ceiling(sz.Width) + S(16);
+        int h = (int)Math.Ceiling(sz.Height) + S(8);
+        int x = Math.Clamp(item.Bounds.X + item.Bounds.Width / 2 - w / 2, S(8), Math.Max(S(8), viewport.Width - w - S(8)));
+        int y = item.Bounds.Top - h - S(12);
+        if (y < S(8)) y = item.Bounds.Bottom + S(12);
 
         var rect = new Rectangle(x, y, w, h);
-        using var path = DrawingHelpers.CreateRoundedRectPath(rect, 7);
+        using var path = DrawingHelpers.CreateRoundedRectPath(rect, S(7));
         using var bg = new SolidBrush(Color.FromArgb(240, 16, 16, 22));
         using var border = new Pen(Color.FromArgb(165, 72, 72, 88), 1f);
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
         g.FillPath(bg, path);
         g.DrawPath(border, path);
-        g.DrawString(item.Tooltip, font, Brushes.White, x + 8, y + 4);
+        g.DrawString(item.Tooltip, font, Brushes.White, rect, sf);
     }
 
     private static bool IsToolActive(ToolbarAction action, ToolMode activeTool) => action switch
@@ -386,13 +396,13 @@ public sealed class OverlayToolbar
         _ => false
     };
 
-    private static void DrawButtonContent(Graphics g, ToolbarButtonItem item, Color fg, Color activeColor, float strokeWidth)
+    private void DrawButtonContent(Graphics g, ToolbarButtonItem item, Color fg, Color activeColor, float strokeWidth)
     {
         var r = item.Bounds;
         int cx = r.X + r.Width / 2;
         int cy = r.Y + r.Height / 2;
 
-        using var pen = new Pen(fg, 1.8f)
+        using var pen = new Pen(fg, NativeUiHelper.ScaleF(1.7f, _dpiScale))
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round,
@@ -406,49 +416,49 @@ public sealed class OverlayToolbar
                 {
                     Point[] cursor = new Point[]
                     {
-                        new Point(cx - 5, cy - 7),
-                        new Point(cx - 5, cy + 6),
-                        new Point(cx - 1, cy + 2),
-                        new Point(cx + 3, cy + 7),
-                        new Point(cx + 5, cy + 5),
-                        new Point(cx + 2, cy + 1),
-                        new Point(cx + 6, cy + 1)
+                        new Point(cx - S(5), cy - S(7)),
+                        new Point(cx - S(5), cy + S(6)),
+                        new Point(cx - S(1), cy + S(2)),
+                        new Point(cx + S(3), cy + S(7)),
+                        new Point(cx + S(5), cy + S(5)),
+                        new Point(cx + S(2), cy + S(1)),
+                        new Point(cx + S(6), cy + S(1))
                     };
                     g.FillPolygon(brush, cursor);
                 }
                 break;
 
             case ToolbarAction.ToolPen:
-                g.DrawLine(pen, cx - 6, cy + 6, cx + 5, cy - 5);
-                g.DrawLine(pen, cx + 2, cy - 6, cx + 6, cy - 2);
-                g.FillPolygon(brush, new Point[] { new Point(cx - 7, cy + 7), new Point(cx - 6, cy + 3), new Point(cx - 3, cy + 6) });
+                g.DrawLine(pen, cx - S(6), cy + S(6), cx + S(5), cy - S(5));
+                g.DrawLine(pen, cx + S(2), cy - S(6), cx + S(6), cy - S(2));
+                g.FillPolygon(brush, new Point[] { new Point(cx - S(7), cy + S(7)), new Point(cx - S(6), cy + S(3)), new Point(cx - S(3), cy + S(6)) });
                 break;
 
             case ToolbarAction.ToolLine:
-                g.DrawLine(pen, cx - 7, cy + 6, cx + 7, cy - 6);
+                g.DrawLine(pen, cx - S(7), cy + S(6), cx + S(7), cy - S(6));
                 break;
 
             case ToolbarAction.ToolArrow:
-                g.DrawLine(pen, cx - 7, cy + 6, cx + 6, cy - 6);
-                g.DrawLine(pen, cx + 6, cy - 6, cx, cy - 6);
-                g.DrawLine(pen, cx + 6, cy - 6, cx + 6, cy);
+                g.DrawLine(pen, cx - S(7), cy + S(6), cx + S(6), cy - S(6));
+                g.DrawLine(pen, cx + S(6), cy - S(6), cx, cy - S(6));
+                g.DrawLine(pen, cx + S(6), cy - S(6), cx + S(6), cy);
                 break;
 
             case ToolbarAction.ToolRectangle:
-                g.DrawRectangle(pen, cx - 7, cy - 5, 14, 10);
+                g.DrawRectangle(pen, cx - S(7), cy - S(5), S(14), S(10));
                 break;
 
             case ToolbarAction.ToolHighlighter:
-                using (var hiPen = new Pen(Color.FromArgb(185, fg), 4.5f) { StartCap = LineCap.Flat, EndCap = LineCap.Flat })
+                using (var hiPen = new Pen(Color.FromArgb(185, fg), NativeUiHelper.ScaleF(4.2f, _dpiScale)) { StartCap = LineCap.Flat, EndCap = LineCap.Flat })
                 {
-                    g.DrawLine(hiPen, cx - 6, cy + 5, cx + 5, cy - 6);
+                    g.DrawLine(hiPen, cx - S(6), cy + S(5), cx + S(5), cy - S(6));
                 }
-                g.DrawLine(pen, cx - 7, cy + 7, cx + 7, cy + 7);
+                g.DrawLine(pen, cx - S(7), cy + S(7), cx + S(7), cy + S(7));
                 break;
 
             case ToolbarAction.ToolText:
-                using (var font = new Font("Segoe UI", 11.5f, FontStyle.Bold))
-                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                using (var font = new Font("Segoe UI", 11f, FontStyle.Bold))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
                 {
                     g.DrawString("T", font, brush, r, sf);
                 }
@@ -456,15 +466,17 @@ public sealed class OverlayToolbar
 
             case ToolbarAction.ToolBlur:
                 {
-                    int startX = cx - 6;
-                    int startY = cy - 6;
+                    int startX = cx - S(6);
+                    int startY = cy - S(6);
+                    int step = S(4);
+                    int cell = Math.Max(2, S(3));
                     for (int row = 0; row < 3; row++)
                     {
                         for (int col = 0; col < 3; col++)
                         {
                             int alpha = (row + col) % 2 == 0 ? 235 : 95;
                             using var b = new SolidBrush(Color.FromArgb(alpha, fg));
-                            g.FillRectangle(b, startX + col * 4 + 1, startY + row * 4 + 1, 3, 3);
+                            g.FillRectangle(b, startX + col * step + 1, startY + row * step + 1, cell, cell);
                         }
                     }
                 }
@@ -472,7 +484,8 @@ public sealed class OverlayToolbar
 
             case ToolbarAction.ColorPicker:
                 {
-                    var swatch = new Rectangle(cx - 8, cy - 8, 16, 16);
+                    int sz = S(16);
+                    var swatch = new Rectangle(cx - sz / 2, cy - sz / 2, sz, sz);
                     using var colorBrush = new SolidBrush(activeColor);
                     using var ring = new Pen(Color.White, 1.5f);
                     g.FillEllipse(colorBrush, swatch);
@@ -482,58 +495,58 @@ public sealed class OverlayToolbar
 
             case ToolbarAction.ThicknessCycle:
                 {
-                    int dot = Math.Clamp((int)strokeWidth + 2, 4, 12);
-                    g.FillEllipse(brush, r.X + 8, cy - dot / 2, dot, dot);
+                    int dot = S(Math.Clamp((int)strokeWidth + 2, 4, 11));
+                    g.FillEllipse(brush, r.X + S(8), cy - dot / 2, dot, dot);
                     using var font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
-                    using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-                    g.DrawString($"{(int)strokeWidth}", font, brush, new RectangleF(r.X + 23, r.Y, r.Width - 23, r.Height), sf);
+                    using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                    g.DrawString($"{(int)strokeWidth}", font, brush, new RectangleF(r.X + S(23), r.Y, r.Width - S(23), r.Height), sf);
                 }
                 break;
 
             case ToolbarAction.Undo:
-                g.DrawArc(pen, cx - 5, cy - 3, 11, 10, 270, 180);
-                g.DrawLine(pen, cx - 1, cy - 3, cx - 6, cy - 3);
-                g.DrawLine(pen, cx - 6, cy - 3, cx - 3, cy - 6);
-                g.DrawLine(pen, cx - 6, cy - 3, cx - 3, cy);
+                g.DrawArc(pen, cx - S(5), cy - S(3), S(11), S(10), 270, 180);
+                g.DrawLine(pen, cx - S(1), cy - S(3), cx - S(6), cy - S(3));
+                g.DrawLine(pen, cx - S(6), cy - S(3), cx - S(3), cy - S(6));
+                g.DrawLine(pen, cx - S(6), cy - S(3), cx - S(3), cy);
                 break;
 
             case ToolbarAction.Redo:
-                g.DrawArc(pen, cx - 6, cy - 3, 11, 10, 90, 180);
-                g.DrawLine(pen, cx + 1, cy - 3, cx + 6, cy - 3);
-                g.DrawLine(pen, cx + 6, cy - 3, cx + 3, cy - 6);
-                g.DrawLine(pen, cx + 6, cy - 3, cx + 3, cy);
+                g.DrawArc(pen, cx - S(6), cy - S(3), S(11), S(10), 90, 180);
+                g.DrawLine(pen, cx + S(1), cy - S(3), cx + S(6), cy - S(3));
+                g.DrawLine(pen, cx + S(6), cy - S(3), cx + S(3), cy - S(6));
+                g.DrawLine(pen, cx + S(6), cy - S(3), cx + S(3), cy);
                 break;
 
             case ToolbarAction.Copy:
                 {
-                    int ix = r.X + 10;
-                    int iy = cy - 6;
-                    g.DrawRectangle(pen, ix + 3, iy, 8, 9);
-                    g.DrawLine(pen, ix, iy + 3, ix, iy + 12);
-                    g.DrawLine(pen, ix, iy + 12, ix + 7, iy + 12);
+                    int ix = r.X + S(11);
+                    int iy = cy - S(6);
+                    g.DrawRectangle(pen, ix + S(3), iy, S(8), S(9));
+                    g.DrawLine(pen, ix, iy + S(3), ix, iy + S(12));
+                    g.DrawLine(pen, ix, iy + S(12), ix + S(7), iy + S(12));
                     using var font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
-                    using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-                    g.DrawString("Copy", font, brush, new RectangleF(r.X + 27, r.Y, r.Width - 27, r.Height), sf);
+                    using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                    g.DrawString("Copy", font, brush, new RectangleF(r.X + S(28), r.Y, r.Width - S(28), r.Height), sf);
                 }
                 break;
 
             case ToolbarAction.Save:
                 {
-                    int ix = r.X + 11;
-                    int iy = cy - 6;
-                    g.DrawLine(pen, ix + 4, iy, ix + 4, iy + 8);
-                    g.DrawLine(pen, ix + 1, iy + 5, ix + 4, iy + 8);
-                    g.DrawLine(pen, ix + 7, iy + 5, ix + 4, iy + 8);
-                    g.DrawLine(pen, ix, iy + 11, ix + 9, iy + 11);
+                    int ix = r.X + S(11);
+                    int iy = cy - S(6);
+                    g.DrawLine(pen, ix + S(4), iy, ix + S(4), iy + S(8));
+                    g.DrawLine(pen, ix + S(1), iy + S(5), ix + S(4), iy + S(8));
+                    g.DrawLine(pen, ix + S(7), iy + S(5), ix + S(4), iy + S(8));
+                    g.DrawLine(pen, ix, iy + S(11), ix + S(9), iy + S(11));
                     using var font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
-                    using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-                    g.DrawString("Save", font, brush, new RectangleF(r.X + 27, r.Y, r.Width - 27, r.Height), sf);
+                    using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                    g.DrawString("Save", font, brush, new RectangleF(r.X + S(28), r.Y, r.Width - S(28), r.Height), sf);
                 }
                 break;
 
             case ToolbarAction.Cancel:
-                g.DrawLine(pen, cx - 5, cy - 5, cx + 5, cy + 5);
-                g.DrawLine(pen, cx + 5, cy - 5, cx - 5, cy + 5);
+                g.DrawLine(pen, cx - S(5), cy - S(5), cx + S(5), cy + S(5));
+                g.DrawLine(pen, cx + S(5), cy - S(5), cx - S(5), cy + S(5));
                 break;
         }
     }

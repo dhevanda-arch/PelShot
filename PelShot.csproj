@@ -11,7 +11,7 @@
     <RootNamespace>PelShot</RootNamespace>
     <Product>PelShot</Product>
     <Company>PelShot</Company>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <ApplicationIcon>Assets\pelshot.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>

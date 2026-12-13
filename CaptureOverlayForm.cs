@@ -18,6 +18,7 @@ public sealed class CaptureOverlayForm : Form
     private readonly List<AnnotationItem> _annotations = new();
     private readonly Stack<AnnotationItem> _redoStack = new();
 
+    private float _dpiScale = 1f;
     private bool _isSelecting;
     private bool _selectionReady;
     private Point _selectStart;
@@ -33,8 +34,13 @@ public sealed class CaptureOverlayForm : Form
     private float _strokeWidth = 3f;
     private AnnotationItem? _currentAnnotation;
 
+    // Editable & draggable text badge state
     private TextBox? _activeTextBox;
     private Point _textLocation;
+    private AnnotationItem? _editingTextItem;
+    private AnnotationItem? _hoveredTextItem;
+    private AnnotationItem? _draggingTextItem;
+    private Point _textDragOffset;
 
     public string? StatusMessage { get; private set; }
 
@@ -42,6 +48,7 @@ public sealed class CaptureOverlayForm : Form
     {
         _screenBitmap = (Bitmap)screenBitmap.Clone();
 
+        AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         Bounds = virtualBounds;
@@ -51,6 +58,37 @@ public sealed class CaptureOverlayForm : Form
         KeyPreview = true;
         Cursor = Cursors.Cross;
         _mousePos = PointToClient(Cursor.Position);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        _dpiScale = Math.Max(1f, DeviceDpi / 96f);
+    }
+
+    private AnnotationItem? HitTestTextAnnotation(Point p)
+    {
+        for (int i = _annotations.Count - 1; i >= 0; i--)
+        {
+            var item = _annotations[i];
+            if (item.Mode == ToolMode.Text && item.CachedBounds.Contains(p))
+            {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button != MouseButtons.Left || !_selectionReady) return;
+
+        var hitText = HitTestTextAnnotation(e.Location);
+        if (hitText != null)
+        {
+            BeginEditTextAnnotation(hitText);
+        }
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
@@ -112,19 +150,40 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
-        if (_activeTool == ToolMode.Select && _selection.Contains(e.Location))
+        // In Select mode, check if user clicked a text badge to drag-reposition it
+        if (_activeTool == ToolMode.Select)
         {
-            _activeHandle = ResizeHandle.MoveSelection;
-            _dragAnchor = e.Location;
-            _initialSelection = _selection;
-            return;
+            var hitText = HitTestTextAnnotation(e.Location);
+            if (hitText != null)
+            {
+                _draggingTextItem = hitText;
+                _textDragOffset = new Point(e.Location.X - hitText.Start.X, e.Location.Y - hitText.Start.Y);
+                return;
+            }
+
+            if (_selection.Contains(e.Location))
+            {
+                _activeHandle = ResizeHandle.MoveSelection;
+                _dragAnchor = e.Location;
+                _initialSelection = _selection;
+                return;
+            }
         }
 
         if (_selection.Contains(e.Location))
         {
             if (_activeTool == ToolMode.Text)
             {
-                BeginTextAnnotation(e.Location);
+                // Click an existing text badge to edit it immediately
+                var hitText = HitTestTextAnnotation(e.Location);
+                if (hitText != null)
+                {
+                    BeginEditTextAnnotation(hitText);
+                }
+                else
+                {
+                    BeginNewTextAnnotation(e.Location);
+                }
                 return;
             }
 
@@ -154,10 +213,20 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
+        if (_draggingTextItem != null)
+        {
+            int newX = Math.Clamp(e.Location.X - _textDragOffset.X, _selection.Left, Math.Max(_selection.Left, _selection.Right - 24));
+            int newY = Math.Clamp(e.Location.Y - _textDragOffset.Y, _selection.Top, Math.Max(_selection.Top, _selection.Bottom - 20));
+            _draggingTextItem.Start = new Point(newX, newY);
+            _draggingTextItem.End = _draggingTextItem.Start;
+            Invalidate();
+            return;
+        }
+
         if (_activeHandle != ResizeHandle.None)
         {
             UpdateSelectionFromHandle(e.Location);
-            _toolbar.LayoutForSelection(_selection, ClientSize);
+            _toolbar.LayoutForSelection(_selection, ClientSize, _dpiScale);
             Invalidate();
             return;
         }
@@ -180,6 +249,16 @@ public sealed class CaptureOverlayForm : Form
         }
 
         bool hoverChanged = _toolbar.UpdateHover(e.Location);
+
+        AnnotationItem? newHoveredText = (_activeTool is ToolMode.Text or ToolMode.Select) && !_toolbar.HitTestAny(e.Location)
+            ? HitTestTextAnnotation(e.Location)
+            : null;
+        if (newHoveredText != _hoveredTextItem)
+        {
+            _hoveredTextItem = newHoveredText;
+            hoverChanged = true;
+        }
+
         UpdateCursorForPoint(e.Location);
         if (hoverChanged) Invalidate();
     }
@@ -192,12 +271,19 @@ public sealed class CaptureOverlayForm : Form
             if (_selection.Width > 12 && _selection.Height > 12)
             {
                 _selectionReady = true;
-                _toolbar.LayoutForSelection(_selection, ClientSize);
+                _toolbar.LayoutForSelection(_selection, ClientSize, _dpiScale);
             }
             else
             {
                 _selection = Rectangle.Empty;
             }
+            Invalidate();
+            return;
+        }
+
+        if (_draggingTextItem != null)
+        {
+            _draggingTextItem = null;
             Invalidate();
             return;
         }
@@ -296,19 +382,45 @@ public sealed class CaptureOverlayForm : Form
         TopMost = true;
     }
 
-    private void BeginTextAnnotation(Point location)
+    private void BeginNewTextAnnotation(Point location)
     {
+        _editingTextItem = null;
         _textLocation = location;
-        float fontSize = Math.Clamp(12f + _strokeWidth * 1.6f, 13f, 34f);
+        float fontSize = Math.Clamp(11f + _strokeWidth * 1.2f, 11f, 26f);
+        OpenInlineTextBox(location, string.Empty, fontSize, _activeColor);
+    }
+
+    private void BeginEditTextAnnotation(AnnotationItem existing)
+    {
+        _editingTextItem = existing;
+        _textLocation = existing.Start;
+        _activeColor = existing.Color;
+        OpenInlineTextBox(existing.Start, existing.Text, existing.FontSize, existing.Color);
+        Invalidate();
+    }
+
+    private void OpenInlineTextBox(Point location, string initialText, float fontSize, Color badgeColor)
+    {
+        Color fgColor = DrawingHelpers.GetContrastTextColor(badgeColor);
+        int maxAllowedW = Math.Max(160, _selection.Right - location.X - 8);
 
         _activeTextBox = new TextBox
         {
             Location = location,
-            Width = Math.Max(140, Math.Min(320, _selection.Right - location.X - 6)),
+            Text = initialText,
+            Width = Math.Min(maxAllowedW, Math.Max(160, initialText.Length * 12 + 44)),
             Font = new Font("Segoe UI", fontSize, FontStyle.Bold),
-            ForeColor = _activeColor,
-            BackColor = Color.FromArgb(24, 24, 31),
+            ForeColor = fgColor,
+            BackColor = badgeColor,
             BorderStyle = BorderStyle.FixedSingle
+        };
+
+        _activeTextBox.TextChanged += (_, _) =>
+        {
+            if (_activeTextBox == null) return;
+            Size measured = TextRenderer.MeasureText(_activeTextBox.Text + "   ", _activeTextBox.Font);
+            int maxW = Math.Max(160, _selection.Right - _activeTextBox.Left - 8);
+            _activeTextBox.Width = Math.Clamp(measured.Width + 24, 160, maxW);
         };
 
         _activeTextBox.KeyDown += (_, args) =>
@@ -327,6 +439,7 @@ public sealed class CaptureOverlayForm : Form
 
         Controls.Add(_activeTextBox);
         _activeTextBox.Focus();
+        _activeTextBox.SelectAll();
     }
 
     private void CommitTextAnnotation()
@@ -339,7 +452,21 @@ public sealed class CaptureOverlayForm : Form
         _activeTextBox.Dispose();
         _activeTextBox = null;
 
-        if (!string.IsNullOrEmpty(text))
+        if (_editingTextItem != null)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                _annotations.Remove(_editingTextItem);
+            }
+            else
+            {
+                _editingTextItem.Text = text;
+                _editingTextItem.Color = _activeColor;
+                _editingTextItem.FontSize = fontSize;
+            }
+            _editingTextItem = null;
+        }
+        else if (!string.IsNullOrEmpty(text))
         {
             _redoStack.Clear();
             _annotations.Add(new AnnotationItem
@@ -362,6 +489,7 @@ public sealed class CaptureOverlayForm : Form
         Controls.Remove(_activeTextBox);
         _activeTextBox.Dispose();
         _activeTextBox = null;
+        _editingTextItem = null;
         Invalidate();
     }
 
@@ -411,6 +539,12 @@ public sealed class CaptureOverlayForm : Form
         if (_toolbar.HitTestAny(p))
         {
             Cursor = Cursors.Hand;
+            return;
+        }
+
+        if (_hoveredTextItem != null)
+        {
+            Cursor = _activeTool == ToolMode.Text ? Cursors.IBeam : Cursors.SizeAll;
             return;
         }
 
@@ -510,8 +644,19 @@ public sealed class CaptureOverlayForm : Form
             g.SmoothingMode = SmoothingMode.AntiAlias;
             foreach (var item in _annotations)
             {
+                if (ReferenceEquals(item, _editingTextItem)) continue;
                 DrawingHelpers.DrawAnnotation(g, item, _screenBitmap);
             }
+
+            // Show subtle edit/move hover ring around hovered text badge
+            if (_hoveredTextItem != null && !ReferenceEquals(_hoveredTextItem, _editingTextItem) && _hoveredTextItem.CachedBounds.Width > 0)
+            {
+                var ringRect = Rectangle.Inflate(_hoveredTextItem.CachedBounds, 3, 3);
+                using var ringPath = DrawingHelpers.CreateRoundedRectPath(ringRect, 10);
+                using var ringPen = new Pen(Color.FromArgb(215, 255, 255, 255), 1.5f) { DashStyle = DashStyle.Dash };
+                g.DrawPath(ringPen, ringPath);
+            }
+
             g.Restore(state);
 
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -563,12 +708,12 @@ public sealed class CaptureOverlayForm : Form
         using var font = new Font("Segoe UI", 10f, FontStyle.Regular);
         SizeF textSize = g.MeasureString(hint, font);
 
-        int w = (int)Math.Ceiling(textSize.Width) + 38;
-        int h = (int)Math.Ceiling(textSize.Height) + 18;
+        int w = (int)Math.Ceiling(textSize.Width) + NativeUiHelper.Scale(38, _dpiScale);
+        int h = (int)Math.Ceiling(textSize.Height) + NativeUiHelper.Scale(18, _dpiScale);
 
         var primary = Screen.PrimaryScreen?.Bounds ?? ClientRectangle;
         int x = (primary.Left - Bounds.Left) + (primary.Width - w) / 2;
-        int y = (primary.Top - Bounds.Top) + 38;
+        int y = (primary.Top - Bounds.Top) + NativeUiHelper.Scale(38, _dpiScale);
 
         var shadow = new Rectangle(x, y + 4, w, h);
         using (var sp = DrawingHelpers.CreateRoundedRectPath(shadow, h / 2))
@@ -584,7 +729,7 @@ public sealed class CaptureOverlayForm : Form
         g.FillPath(bg, path);
         g.DrawPath(border, path);
 
-        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
         g.DrawString(hint, font, Brushes.White, pill, sf);
     }
 
@@ -623,11 +768,11 @@ public sealed class CaptureOverlayForm : Form
         using var font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
         SizeF sz = g.MeasureString(label, font);
 
-        int w = (int)Math.Ceiling(sz.Width) + 16;
-        int h = (int)Math.Ceiling(sz.Height) + 8;
+        int w = (int)Math.Ceiling(sz.Width) + NativeUiHelper.Scale(16, _dpiScale);
+        int h = (int)Math.Ceiling(sz.Height) + NativeUiHelper.Scale(8, _dpiScale);
         int x = _selection.Left;
-        int y = _selection.Top - h - 10;
-        if (y < 8) y = _selection.Top + 10;
+        int y = _selection.Top - h - NativeUiHelper.Scale(10, _dpiScale);
+        if (y < 8) y = _selection.Top + NativeUiHelper.Scale(10, _dpiScale);
 
         var rect = new Rectangle(x, y, w, h);
         using var path = DrawingHelpers.CreateRoundedRectPath(rect, 7);
@@ -636,7 +781,7 @@ public sealed class CaptureOverlayForm : Form
         g.FillPath(bg, path);
         g.DrawPath(border, path);
 
-        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
         g.DrawString(label, font, Brushes.White, rect, sf);
     }
 
