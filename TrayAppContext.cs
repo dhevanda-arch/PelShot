@@ -62,8 +62,7 @@ public sealed class TrayAppContext : ApplicationContext
         if (!_hotKey.Register(HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.S))
         {
             MessageBox.Show(
-                "Could not register global shortcut Ctrl+Shift+S (it may already be in use by another app).
-You can still capture by double-clicking the PelShot tray icon.",
+                "Could not register global shortcut Ctrl+Shift+S (it may already be in use by another app).\nYou can still capture by double-clicking the PelShot tray icon.",
                 "PelShot",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
@@ -118,7 +117,7 @@ You can still capture by double-clicking the PelShot tray icon.",
             }
             else if (!string.IsNullOrEmpty(Environment.ProcessPath))
             {
-                key.SetValue(AppName, $""{Environment.ProcessPath}"");
+                key.SetValue(AppName, $"\"{Environment.ProcessPath}\"");
                 _startupItem.Checked = true;
             }
         }
@@ -131,25 +130,14 @@ You can still capture by double-clicking the PelShot tray icon.",
     private static void ShowAbout()
     {
         MessageBox.Show(
-            "PelShot v2.0.0
-
-Fast, lightweight screenshot & annotation tool for Windows.
-
-" +
-            "Shortcuts:
-" +
-            "  • Ctrl+Shift+S — Capture screen
-" +
-            "  • V / P / L / A / R / H / T / B — Switch tools
-" +
-            "  • Mouse Wheel — Adjust brush thickness
-" +
-            "  • Ctrl+Z / Ctrl+Y — Undo / Redo
-" +
-            "  • Ctrl+C — Copy to clipboard
-" +
-            "  • Ctrl+S — Save as PNG / JPG
-" +
+            "PelShot v2.0.0\n\nFast, lightweight screenshot & annotation tool for Windows.\n\n" +
+            "Shortcuts:\n" +
+            "  • Ctrl+Shift+S — Capture screen\n" +
+            "  • V / P / L / A / R / H / T / B — Switch tools\n" +
+            "  • Mouse Wheel — Adjust brush thickness\n" +
+            "  • Ctrl+Z / Ctrl+Y — Undo / Redo\n" +
+            "  • Ctrl+C — Copy to clipboard\n" +
+            "  • Ctrl+S — Save as PNG / JPG\n" +
             "  • Esc — Cancel",
             "About PelShot",
             MessageBoxButtons.OK,
