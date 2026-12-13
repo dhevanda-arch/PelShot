@@ -7,53 +7,33 @@ public sealed class TrayAppContext : ApplicationContext
     private const string StartupRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AppName = "PelShot";
 
+    private readonly Icon _appIcon;
     private readonly NotifyIcon _trayIcon;
     private readonly HotKeyManager _hotKey;
-    private readonly ToolStripMenuItem _startupItem;
+    private readonly TrayPopupForm _popupMenu;
+    private AboutForm? _aboutForm;
     private bool _isCapturing;
 
     public TrayAppContext()
     {
-        var menu = new ContextMenuStrip
-        {
-            Renderer = new DarkMenuRenderer(),
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
-            ShowImageMargin = true,
-            Padding = new Padding(0, 4, 0, 4)
-        };
+        _appIcon = NativeUiHelper.LoadAppIcon();
 
-        var captureItem = new ToolStripMenuItem("Capture Screenshot  (Ctrl+Shift+S)", null, (_, _) => StartCapture())
-        {
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
-        };
-
-        _startupItem = new ToolStripMenuItem("Start with Windows", null, (_, _) => ToggleStartup())
-        {
-            Checked = IsStartupEnabled()
-        };
-
-        var aboutItem = new ToolStripMenuItem("About PelShot", null, (_, _) => ShowAbout());
-        var exitItem = new ToolStripMenuItem("Exit", null, (_, _) => ExitApp());
-
-        menu.Items.Add(captureItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_startupItem);
-        menu.Items.Add(aboutItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(exitItem);
-
-        Icon appIcon = !string.IsNullOrEmpty(Environment.ProcessPath)
-            ? Icon.ExtractAssociatedIcon(Environment.ProcessPath) ?? SystemIcons.Application
-            : SystemIcons.Application;
+        _popupMenu = new TrayPopupForm(
+            _appIcon,
+            IsStartupEnabled,
+            StartCapture,
+            ToggleStartup,
+            ShowAbout,
+            ExitApp);
 
         _trayIcon = new NotifyIcon
         {
-            Icon = appIcon,
+            Icon = _appIcon,
             Text = "PelShot — Press Ctrl+Shift+S to capture",
-            ContextMenuStrip = menu,
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => StartCapture();
+        _trayIcon.MouseUp += OnTrayMouseUp;
 
         _hotKey = new HotKeyManager();
         _hotKey.HotKeyPressed += StartCapture;
@@ -69,6 +49,14 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
+    private void OnTrayMouseUp(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Right)
+        {
+            _popupMenu.ShowAtCursor();
+        }
+    }
+
     private void StartCapture()
     {
         if (_isCapturing) return;
@@ -76,6 +64,11 @@ public sealed class TrayAppContext : ApplicationContext
 
         try
         {
+            if (_popupMenu.Visible)
+            {
+                _popupMenu.Hide();
+            }
+
             Rectangle bounds = SystemInformation.VirtualScreen;
             using var screenBmp = new Bitmap(bounds.Width, bounds.Height);
             using (var g = Graphics.FromImage(screenBmp))
@@ -88,7 +81,8 @@ public sealed class TrayAppContext : ApplicationContext
 
             if (!string.IsNullOrEmpty(overlay.StatusMessage))
             {
-                _trayIcon.ShowBalloonTip(1800, "PelShot", overlay.StatusMessage, ToolTipIcon.None);
+                var toast = new ToastForm("PelShot", overlay.StatusMessage);
+                toast.Show();
             }
         }
         finally
@@ -113,12 +107,10 @@ public sealed class TrayAppContext : ApplicationContext
             if (IsStartupEnabled())
             {
                 key.DeleteValue(AppName, false);
-                _startupItem.Checked = false;
             }
             else if (!string.IsNullOrEmpty(Environment.ProcessPath))
             {
                 key.SetValue(AppName, $"\"{Environment.ProcessPath}\"");
-                _startupItem.Checked = true;
             }
         }
         catch (Exception ex)
@@ -127,27 +119,24 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    private static void ShowAbout()
+    private void ShowAbout()
     {
-        MessageBox.Show(
-            "PelShot v2.0.0\n\nFast, lightweight screenshot & annotation tool for Windows.\n\n" +
-            "Shortcuts:\n" +
-            "  • Ctrl+Shift+S — Capture screen\n" +
-            "  • V / P / L / A / R / H / T / B — Switch tools\n" +
-            "  • Mouse Wheel — Adjust brush thickness\n" +
-            "  • Ctrl+Z / Ctrl+Y — Undo / Redo\n" +
-            "  • Ctrl+C — Copy to clipboard\n" +
-            "  • Ctrl+S — Save as PNG / JPG\n" +
-            "  • Esc — Cancel",
-            "About PelShot",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        if (_aboutForm != null && !_aboutForm.IsDisposed)
+        {
+            _aboutForm.Activate();
+            return;
+        }
+
+        _aboutForm = new AboutForm(_appIcon);
+        _aboutForm.Show();
     }
 
     private void ExitApp()
     {
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        _popupMenu.Dispose();
+        _aboutForm?.Dispose();
         _hotKey.Dispose();
         Application.Exit();
     }

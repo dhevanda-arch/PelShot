@@ -22,7 +22,7 @@ public sealed class AnnotationItem
     public float StrokeWidth { get; init; } = 3f;
     public Point Start { get; init; }
     public Point End { get; set; }
-    public List<Point> Points { get; } = [];
+    public List<Point> Points { get; } = new List<Point>();
     public string Text { get; set; } = string.Empty;
     public float FontSize { get; init; } = 16f;
 }

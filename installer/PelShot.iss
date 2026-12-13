@@ -1,5 +1,5 @@
 #define MyAppName "PelShot"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.1.0"
 #define MyAppPublisher "PelShot"
 #define MyAppExeName "PelShot.exe"
 
@@ -11,6 +11,8 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
+CloseApplications=yes
+RestartApplications=yes
 OutputDir=..\dist
 OutputBaseFilename=PelShot-Setup-{#MyAppVersion}
 SetupIconFile=..\Assets\pelshot.ico

@@ -11,16 +11,17 @@ public sealed class CaptureOverlayForm : Form
         None, TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left, MoveSelection
     }
 
-    private static readonly int[] ThicknessPresets = [2, 3, 5, 8, 12];
+    private static readonly int[] ThicknessPresets = new int[] { 2, 3, 5, 8, 12 };
 
     private readonly Bitmap _screenBitmap;
     private readonly OverlayToolbar _toolbar = new();
-    private readonly List<AnnotationItem> _annotations = [];
+    private readonly List<AnnotationItem> _annotations = new();
     private readonly Stack<AnnotationItem> _redoStack = new();
 
     private bool _isSelecting;
     private bool _selectionReady;
     private Point _selectStart;
+    private Point _mousePos;
     private Rectangle _selection;
 
     private ResizeHandle _activeHandle = ResizeHandle.None;
@@ -49,19 +50,18 @@ public sealed class CaptureOverlayForm : Form
         ShowInTaskbar = false;
         KeyPreview = true;
         Cursor = Cursors.Cross;
+        _mousePos = PointToClient(Cursor.Position);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
 
-        // Commit any open text box first
         if (_activeTextBox != null)
         {
             CommitTextAnnotation();
         }
 
-        // 1. Color popover clicks
         if (_selectionReady && _toolbar.IsPaletteOpen)
         {
             int swatchIdx = _toolbar.HitTestSwatch(e.Location);
@@ -88,14 +88,12 @@ public sealed class CaptureOverlayForm : Form
             }
         }
 
-        // 2. Toolbar clicks
         if (_selectionReady && _toolbar.BarBounds.Contains(e.Location))
         {
             HandleToolbarAction(_toolbar.HitTestAction(e.Location));
             return;
         }
 
-        // 3. Initial area selection
         if (!_selectionReady)
         {
             _isSelecting = true;
@@ -105,7 +103,6 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
-        // 4. Resize handle hit test (works regardless of active tool)
         var handle = HitTestHandle(e.Location);
         if (handle != ResizeHandle.None && handle != ResizeHandle.MoveSelection)
         {
@@ -115,7 +112,6 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
-        // 5. Move selection when Select tool is active
         if (_activeTool == ToolMode.Select && _selection.Contains(e.Location))
         {
             _activeHandle = ResizeHandle.MoveSelection;
@@ -124,7 +120,6 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
-        // 6. Start annotation inside selection
         if (_selection.Contains(e.Location))
         {
             if (_activeTool == ToolMode.Text)
@@ -150,6 +145,8 @@ public sealed class CaptureOverlayForm : Form
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        _mousePos = e.Location;
+
         if (_isSelecting)
         {
             _selection = DrawingHelpers.NormalizeRect(_selectStart, e.Location);
@@ -176,12 +173,15 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
-        if (_selectionReady)
+        if (!_selectionReady)
         {
-            bool hoverChanged = _toolbar.UpdateHover(e.Location);
-            UpdateCursorForPoint(e.Location);
-            if (hoverChanged) Invalidate();
+            Invalidate();
+            return;
         }
+
+        bool hoverChanged = _toolbar.UpdateHover(e.Location);
+        UpdateCursorForPoint(e.Location);
+        if (hoverChanged) Invalidate();
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -211,7 +211,6 @@ public sealed class CaptureOverlayForm : Form
 
         if (_currentAnnotation != null)
         {
-            // Discard accidental micro-clicks for drag shapes
             bool isTinyDrag = _currentAnnotation.Mode is ToolMode.Line or ToolMode.Arrow or ToolMode.Rectangle or ToolMode.Blur
                 && Math.Abs(_currentAnnotation.End.X - _currentAnnotation.Start.X) < 3
                 && Math.Abs(_currentAnnotation.End.Y - _currentAnnotation.Start.Y) < 3;
@@ -308,7 +307,7 @@ public sealed class CaptureOverlayForm : Form
             Width = Math.Max(140, Math.Min(320, _selection.Right - location.X - 6)),
             Font = new Font("Segoe UI", fontSize, FontStyle.Bold),
             ForeColor = _activeColor,
-            BackColor = Color.FromArgb(28, 28, 34),
+            BackColor = Color.FromArgb(24, 24, 31),
             BorderStyle = BorderStyle.FixedSingle
         };
 
@@ -369,7 +368,7 @@ public sealed class CaptureOverlayForm : Form
     private void UndoAnnotation()
     {
         if (_annotations.Count == 0) return;
-        var last = _annotations[^1];
+        var last = _annotations[_annotations.Count - 1];
         _annotations.RemoveAt(_annotations.Count - 1);
         _redoStack.Push(last);
         Invalidate();
@@ -489,8 +488,7 @@ public sealed class CaptureOverlayForm : Form
         Graphics g = e.Graphics;
         g.DrawImage(_screenBitmap, Point.Empty);
 
-        // Dim background outside selection
-        using var dimBrush = new SolidBrush(Color.FromArgb(132, 10, 12, 18));
+        using var dimBrush = new SolidBrush(Color.FromArgb(136, 10, 12, 18));
         using var region = new Region(ClientRectangle);
         if (_selection.Width > 0 && _selection.Height > 0)
         {
@@ -500,13 +498,13 @@ public sealed class CaptureOverlayForm : Form
 
         if (!_selectionReady && !_isSelecting)
         {
+            DrawCrosshairGuides(g);
             DrawOnboardingHint(g);
             return;
         }
 
         if (_selection.Width > 0 && _selection.Height > 0)
         {
-            // Render annotations clipped to selection
             var state = g.Save();
             g.SetClip(_selection);
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -516,27 +514,25 @@ public sealed class CaptureOverlayForm : Form
             }
             g.Restore(state);
 
-            // Crisp selection frame
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var outerPen = new Pen(Color.FromArgb(220, 255, 255, 255), 1.5f))
+            using (var outerPen = new Pen(OverlayToolbar.AccentCoral, 2f))
             {
                 g.DrawRectangle(outerPen, _selection);
             }
-            using (var accentPen = new Pen(OverlayToolbar.AccentCoral, 1.5f) { DashStyle = DashStyle.Dash })
+            var innerRect = Rectangle.Inflate(_selection, -1, -1);
+            if (innerRect.Width > 0 && innerRect.Height > 0)
             {
-                g.DrawRectangle(accentPen, _selection);
+                using var innerPen = new Pen(Color.FromArgb(200, 255, 255, 255), 1f);
+                g.DrawRectangle(innerPen, innerRect);
             }
 
-            // 8 sleek circular resize handles
             if (_selectionReady)
             {
                 DrawResizeHandles(g);
             }
 
-            // Modern rounded dimension pill
             DrawDimensionBadge(g);
 
-            // Floating custom-painted toolbar
             if (_selectionReady)
             {
                 _toolbar.Draw(
@@ -551,27 +547,40 @@ public sealed class CaptureOverlayForm : Form
         }
     }
 
+    private void DrawCrosshairGuides(Graphics g)
+    {
+        using var guidePen = new Pen(Color.FromArgb(60, 255, 255, 255), 1f) { DashStyle = DashStyle.Dot };
+        g.DrawLine(guidePen, _mousePos.X, 0, _mousePos.X, ClientSize.Height);
+        g.DrawLine(guidePen, 0, _mousePos.Y, ClientSize.Width, _mousePos.Y);
+    }
+
     private void DrawOnboardingHint(Graphics g)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-        const string hint = "Drag to select capture area   •   Esc to cancel";
-        using var font = new Font("Segoe UI", 10.5f, FontStyle.Regular);
+        const string hint = "Drag to select capture area   •   Press Esc to cancel";
+        using var font = new Font("Segoe UI", 10f, FontStyle.Regular);
         SizeF textSize = g.MeasureString(hint, font);
 
-        int w = (int)Math.Ceiling(textSize.Width) + 34;
-        int h = (int)Math.Ceiling(textSize.Height) + 16;
+        int w = (int)Math.Ceiling(textSize.Width) + 38;
+        int h = (int)Math.Ceiling(textSize.Height) + 18;
 
-        // Center on the primary screen so multi-monitor setups look crisp
         var primary = Screen.PrimaryScreen?.Bounds ?? ClientRectangle;
         int x = (primary.Left - Bounds.Left) + (primary.Width - w) / 2;
-        int y = (primary.Top - Bounds.Top) + 42;
+        int y = (primary.Top - Bounds.Top) + 38;
+
+        var shadow = new Rectangle(x, y + 4, w, h);
+        using (var sp = DrawingHelpers.CreateRoundedRectPath(shadow, h / 2))
+        using (var sb = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
+        {
+            g.FillPath(sb, sp);
+        }
 
         var pill = new Rectangle(x, y, w, h);
         using var path = DrawingHelpers.CreateRoundedRectPath(pill, h / 2);
-        using var bg = new SolidBrush(Color.FromArgb(230, 24, 24, 30));
-        using var border = new Pen(Color.FromArgb(180, 255, 84, 84), 1.2f);
+        using var bg = new SolidBrush(Color.FromArgb(236, 22, 22, 29));
+        using var border = new Pen(Color.FromArgb(175, 255, 84, 84), 1.2f);
         g.FillPath(bg, path);
         g.DrawPath(border, path);
 
@@ -588,17 +597,19 @@ public sealed class CaptureOverlayForm : Form
         int midX = left + _selection.Width / 2;
         int midY = top + _selection.Height / 2;
 
-        Point[] pts =
-        [
-            new(left, top), new(midX, top), new(right, top),
-            new(right, midY), new(right, bottom), new(midX, bottom),
-            new(left, bottom), new(left, midY)
-        ];
+        Point[] pts = new Point[]
+        {
+            new Point(left, top), new Point(midX, top), new Point(right, top),
+            new Point(right, midY), new Point(right, bottom), new Point(midX, bottom),
+            new Point(left, bottom), new Point(left, midY)
+        };
 
+        using var shadow = new SolidBrush(Color.FromArgb(90, 0, 0, 0));
         using var fill = new SolidBrush(Color.White);
-        using var border = new Pen(OverlayToolbar.AccentCoral, 1.8f);
+        using var border = new Pen(OverlayToolbar.AccentCoral, 2f);
         foreach (var pt in pts)
         {
+            g.FillEllipse(shadow, pt.X - 4, pt.Y - 3, 9, 9);
             var r = new Rectangle(pt.X - 4, pt.Y - 4, 8, 8);
             g.FillEllipse(fill, r);
             g.DrawEllipse(border, r);
@@ -608,20 +619,20 @@ public sealed class CaptureOverlayForm : Form
     private void DrawDimensionBadge(Graphics g)
     {
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        string label = $"{_selection.Width} × {_selection.Height}";
-        using var font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+        string label = $"{_selection.Width} × {_selection.Height} px";
+        using var font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
         SizeF sz = g.MeasureString(label, font);
 
-        int w = (int)Math.Ceiling(sz.Width) + 14;
-        int h = (int)Math.Ceiling(sz.Height) + 6;
+        int w = (int)Math.Ceiling(sz.Width) + 16;
+        int h = (int)Math.Ceiling(sz.Height) + 8;
         int x = _selection.Left;
-        int y = _selection.Top - h - 8;
-        if (y < 6) y = _selection.Top + 8;
+        int y = _selection.Top - h - 10;
+        if (y < 8) y = _selection.Top + 10;
 
         var rect = new Rectangle(x, y, w, h);
-        using var path = DrawingHelpers.CreateRoundedRectPath(rect, 6);
-        using var bg = new SolidBrush(Color.FromArgb(225, 22, 22, 28));
-        using var border = new Pen(Color.FromArgb(140, 255, 255, 255), 1f);
+        using var path = DrawingHelpers.CreateRoundedRectPath(rect, 7);
+        using var bg = new SolidBrush(Color.FromArgb(232, 20, 20, 27));
+        using var border = new Pen(Color.FromArgb(145, 78, 78, 96), 1f);
         g.FillPath(bg, path);
         g.DrawPath(border, path);
 
