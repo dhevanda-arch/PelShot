@@ -64,7 +64,7 @@ public sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
         Point p1 = new(rect.Left + 3, rect.Top + rect.Height / 2);
         Point p2 = new(rect.Left + rect.Width / 2 - 1, rect.Bottom - 4);
         Point p3 = new(rect.Right - 3, rect.Top + 4);
-        e.Graphics.DrawLines(pen, [p1, p2, p3]);
+        e.Graphics.DrawLines(pen, new[] { p1, p2, p3 });
     }
 
     private sealed class DarkColorTable : ProfessionalColorTable

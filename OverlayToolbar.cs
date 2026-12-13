@@ -415,7 +415,7 @@ public sealed class OverlayToolbar
             case ToolbarAction.ToolPen:
                 g.DrawLine(pen, cx - 6, cy + 6, cx + 5, cy - 5);
                 g.DrawLine(pen, cx + 2, cy - 6, cx + 6, cy - 2);
-                g.FillPolygon(brush, [new(cx - 7, cy + 7), new(cx - 6, cy + 3), new(cx - 3, cy + 6)]);
+                g.FillPolygon(brush, new Point[] { new(cx - 7, cy + 7), new(cx - 6, cy + 3), new(cx - 3, cy + 6) });
                 break;
 
             case ToolbarAction.ToolLine:
