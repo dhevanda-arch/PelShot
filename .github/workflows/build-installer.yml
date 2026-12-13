@@ -1,0 +1,56 @@
+name: Build PelShot Installer
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Ensure pelshot.ico exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "Assets/pelshot.ico")) {
+            if (-not (Get-Command magick -ErrorAction SilentlyContinue)) {
+              choco install imagemagick -y --no-progress
+            }
+            magick -background none "Assets/Asset-1.svg" -define icon:auto-resize=256,128,64,48,32,16 "Assets/pelshot.ico"
+          }
+
+      - name: Publish PelShot.exe (Single-File Self-Contained)
+        shell: pwsh
+        run: |
+          dotnet publish PelShot.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o publish
+
+      - name: Build Installer with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "installer\PelShot.iss"
+
+      - name: Upload Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PelShot-Installer
+          path: dist/PelShot-Setup-*.exe
+          if-no-files-found: error
