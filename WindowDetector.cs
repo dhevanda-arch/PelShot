@@ -78,7 +78,7 @@ public static class WindowDetector
         var results = new List<SnapTarget>();
         int currentPid = Environment.ProcessId;
 
-        EnumWindows((hWnd, _) =>
+        EnumWindows((hWnd, lParam) =>
         {
             if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
 
@@ -92,7 +92,7 @@ public static class WindowDetector
             long exStyle = GetWindowLongPtr(hWnd, GwlExStyle).ToInt64();
             if ((exStyle & WsExToolWindow) != 0) return true;
 
-            _ = GetWindowThreadProcessId(hWnd, out uint pid);
+            GetWindowThreadProcessId(hWnd, out uint pid);
             if (pid == 0 || pid == currentPid) return true;
 
             string title = ReadWindowText(hWnd);
@@ -152,7 +152,7 @@ public static class WindowDetector
     {
         Rectangle bestChild = Rectangle.Empty;
 
-        EnumChildWindows(browserHwnd, (childHwnd, _) =>
+        EnumChildWindows(browserHwnd, (childHwnd, lParam) =>
         {
             if (!IsWindowVisible(childHwnd)) return true;
             string cls = ReadClassName(childHwnd);
