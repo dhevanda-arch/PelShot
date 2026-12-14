@@ -11,19 +11,37 @@ public sealed class CaptureOverlayForm : Form
         None, TopLeft, Top, TopRight, Right, BottomRight, Bottom, BottomLeft, Left, MoveSelection
     }
 
+    private enum TopBarHover
+    {
+        None,
+        BrowserTab,
+        FullPageScroll
+    }
+
     private static readonly int[] ThicknessPresets = new int[] { 2, 3, 5, 8, 12 };
 
     private readonly Bitmap _screenBitmap;
+    private readonly List<SnapTarget> _snapTargets;
+    private readonly SnapTarget? _activeBrowser;
     private readonly OverlayToolbar _toolbar = new();
     private readonly List<AnnotationItem> _annotations = new();
     private readonly Stack<AnnotationItem> _redoStack = new();
 
     private float _dpiScale = 1f;
     private bool _isSelecting;
+    private bool _isMouseDownPending;
     private bool _selectionReady;
     private Point _selectStart;
     private Point _mousePos;
     private Rectangle _selection;
+
+    // Smart Snap state
+    private Rectangle _hoveredSnapRect = Rectangle.Empty;
+    private string _hoveredSnapLabel = string.Empty;
+    private Rectangle _topBarRect;
+    private Rectangle _topBtnBrowserTabRect;
+    private Rectangle _topBtnFullScrollRect;
+    private TopBarHover _topBarHover = TopBarHover.None;
 
     private ResizeHandle _activeHandle = ResizeHandle.None;
     private Point _dragAnchor;
@@ -44,10 +62,13 @@ public sealed class CaptureOverlayForm : Form
     private Point _textDragOffset;
 
     public string? StatusMessage { get; private set; }
+    public SnapTarget? RequestedScrollTarget { get; private set; }
 
-    public CaptureOverlayForm(Bitmap screenBitmap, Rectangle virtualBounds)
+    public CaptureOverlayForm(Bitmap screenBitmap, Rectangle virtualBounds, List<SnapTarget> snapTargets, SnapTarget? activeBrowser)
     {
         _screenBitmap = (Bitmap)screenBitmap.Clone();
+        _snapTargets = snapTargets;
+        _activeBrowser = activeBrowser;
 
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
@@ -61,10 +82,97 @@ public sealed class CaptureOverlayForm : Form
         _mousePos = PointToClient(Cursor.Position);
     }
 
+    private int S(int px) => NativeUiHelper.Scale(px, _dpiScale);
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         _dpiScale = Math.Max(1f, DeviceDpi / 96f);
+        LayoutTopSmartBar();
+        UpdateHoveredSnapTarget(_mousePos);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // Guarantee immediate keyboard focus so Esc works on first press without clicking
+        NativeUiHelper.ForceActivateWindow(Handle);
+        Activate();
+        Focus();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.Escape && _activeTextBox == null)
+        {
+            if (_toolbar.IsPaletteOpen || _toolbar.IsFontSizePopoverOpen)
+            {
+                _toolbar.IsPaletteOpen = false;
+                _toolbar.IsFontSizePopoverOpen = false;
+                Invalidate();
+            }
+            else
+            {
+                Close();
+            }
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private void LayoutTopSmartBar()
+    {
+        var primary = Screen.PrimaryScreen?.Bounds ?? ClientRectangle;
+        int primaryLeft = primary.Left - Bounds.Left;
+        int primaryTop = primary.Top - Bounds.Top;
+
+        int barH = S(44);
+        int barW = _activeBrowser != null ? S(520) : S(370);
+        int x = primaryLeft + (primary.Width - barW) / 2;
+        int y = primaryTop + S(24);
+        _topBarRect = new Rectangle(x, y, barW, barH);
+
+        if (_activeBrowser != null)
+        {
+            int btnH = S(30);
+            int btnY = y + (barH - btnH) / 2;
+            _topBtnBrowserTabRect = new Rectangle(x + S(10), btnY, S(116), btnH);
+            _topBtnFullScrollRect = new Rectangle(_topBtnBrowserTabRect.Right + S(6), btnY, S(132), btnH);
+        }
+        else
+        {
+            _topBtnBrowserTabRect = Rectangle.Empty;
+            _topBtnFullScrollRect = Rectangle.Empty;
+        }
+    }
+
+    private void UpdateHoveredSnapTarget(Point mouse)
+    {
+        if (_selectionReady || _isSelecting || _topBarRect.Contains(mouse))
+        {
+            _hoveredSnapRect = Rectangle.Empty;
+            _hoveredSnapLabel = string.Empty;
+            return;
+        }
+
+        foreach (var target in _snapTargets)
+        {
+            if (target.IsBrowser && target.ContentBounds.Contains(mouse))
+            {
+                _hoveredSnapRect = target.ContentBounds;
+                _hoveredSnapLabel = $"{target.AppLabel} — Web Content (Click to snap)";
+                return;
+            }
+            if (target.WindowBounds.Contains(mouse))
+            {
+                _hoveredSnapRect = target.WindowBounds;
+                _hoveredSnapLabel = $"{target.AppLabel} (Click to snap)";
+                return;
+            }
+        }
+
+        _hoveredSnapRect = Rectangle.Empty;
+        _hoveredSnapLabel = string.Empty;
     }
 
     private AnnotationItem? HitTestTextAnnotation(Point p)
@@ -97,7 +205,24 @@ public sealed class CaptureOverlayForm : Form
     {
         if (e.Button != MouseButtons.Left) return;
 
-        // 1. Handle Color popover clicks (can live-update active TextBox without closing it)
+        // 0. Top Smart Bar quick actions (before selection is made)
+        if (!_selectionReady && !_isSelecting && _activeBrowser != null && _topBarRect.Contains(e.Location))
+        {
+            if (_topBtnBrowserTabRect.Contains(e.Location))
+            {
+                SnapToRectangle(_activeBrowser.ContentBounds);
+                return;
+            }
+            if (_topBtnFullScrollRect.Contains(e.Location))
+            {
+                RequestedScrollTarget = _activeBrowser;
+                Close();
+                return;
+            }
+            return;
+        }
+
+        // 1. Color popover clicks
         if (_selectionReady && _toolbar.IsPaletteOpen)
         {
             int swatchIdx = _toolbar.HitTestSwatch(e.Location);
@@ -126,7 +251,7 @@ public sealed class CaptureOverlayForm : Form
             }
         }
 
-        // 2. Handle Font Size popover clicks (can live-update active TextBox without closing it)
+        // 2. Font Size popover clicks
         if (_selectionReady && _toolbar.IsFontSizePopoverOpen)
         {
             int optIdx = _toolbar.HitTestFontOption(e.Location);
@@ -159,7 +284,7 @@ public sealed class CaptureOverlayForm : Form
             }
         }
 
-        // 3. Handle Toolbar clicks
+        // 3. Toolbar clicks
         if (_selectionReady && _toolbar.BarBounds.Contains(e.Location))
         {
             var action = _toolbar.HitTestAction(e.Location);
@@ -175,19 +300,16 @@ public sealed class CaptureOverlayForm : Form
             return;
         }
 
-        // Commit any open inline text box before canvas interaction
         if (_activeTextBox != null)
         {
             CommitTextAnnotation();
         }
 
-        // 4. Initial area selection
+        // 4. Initial click (either snap on release or drag to select custom area)
         if (!_selectionReady)
         {
-            _isSelecting = true;
+            _isMouseDownPending = true;
             _selectStart = e.Location;
-            _selection = new Rectangle(e.Location, Size.Empty);
-            Invalidate();
             return;
         }
 
@@ -253,9 +375,36 @@ public sealed class CaptureOverlayForm : Form
         }
     }
 
+    private void SnapToRectangle(Rectangle rect)
+    {
+        Rectangle clamped = Rectangle.Intersect(rect, ClientRectangle);
+        if (clamped.Width > 12 && clamped.Height > 12)
+        {
+            _selection = clamped;
+            _selectionReady = true;
+            _isSelecting = false;
+            _isMouseDownPending = false;
+            _hoveredSnapRect = Rectangle.Empty;
+            _toolbar.LayoutForSelection(_selection, ClientSize, _dpiScale);
+            Invalidate();
+        }
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         _mousePos = e.Location;
+
+        if (_isMouseDownPending && !_isSelecting)
+        {
+            if (Math.Abs(e.X - _selectStart.X) >= 6 || Math.Abs(e.Y - _selectStart.Y) >= 6)
+            {
+                _isSelecting = true;
+                _hoveredSnapRect = Rectangle.Empty;
+                _selection = DrawingHelpers.NormalizeRect(_selectStart, e.Location);
+                Invalidate();
+            }
+            return;
+        }
 
         if (_isSelecting)
         {
@@ -295,6 +444,16 @@ public sealed class CaptureOverlayForm : Form
 
         if (!_selectionReady)
         {
+            TopBarHover newHover = TopBarHover.None;
+            if (_activeBrowser != null)
+            {
+                if (_topBtnBrowserTabRect.Contains(e.Location)) newHover = TopBarHover.BrowserTab;
+                else if (_topBtnFullScrollRect.Contains(e.Location)) newHover = TopBarHover.FullPageScroll;
+            }
+            _topBarHover = newHover;
+            Cursor = newHover != TopBarHover.None ? Cursors.Hand : Cursors.Cross;
+
+            UpdateHoveredSnapTarget(e.Location);
             Invalidate();
             return;
         }
@@ -316,20 +475,31 @@ public sealed class CaptureOverlayForm : Form
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        if (_isSelecting)
+        if (_isMouseDownPending)
         {
-            _isSelecting = false;
-            if (_selection.Width > 12 && _selection.Height > 12)
+            _isMouseDownPending = false;
+            if (_isSelecting)
             {
-                _selectionReady = true;
-                _toolbar.LayoutForSelection(_selection, ClientSize, _dpiScale);
+                _isSelecting = false;
+                if (_selection.Width > 12 && _selection.Height > 12)
+                {
+                    _selectionReady = true;
+                    _toolbar.LayoutForSelection(_selection, ClientSize, _dpiScale);
+                }
+                else
+                {
+                    _selection = Rectangle.Empty;
+                }
+                Invalidate();
+                return;
             }
-            else
+
+            // Single-click without dragging -> Snap to hovered window / browser tab!
+            if (_hoveredSnapRect.Width > 12 && _hoveredSnapRect.Height > 12)
             {
-                _selection = Rectangle.Empty;
+                SnapToRectangle(_hoveredSnapRect);
+                return;
             }
-            Invalidate();
-            return;
         }
 
         if (_draggingTextItem != null)
@@ -730,18 +900,31 @@ public sealed class CaptureOverlayForm : Form
         Graphics g = e.Graphics;
         g.DrawImage(_screenBitmap, Point.Empty);
 
+        Rectangle activeCutout = (_selectionReady || _isSelecting) ? _selection : _hoveredSnapRect;
+
         using var dimBrush = new SolidBrush(Color.FromArgb(136, 10, 12, 18));
         using var region = new Region(ClientRectangle);
-        if (_selection.Width > 0 && _selection.Height > 0)
+        if (activeCutout.Width > 0 && activeCutout.Height > 0)
         {
-            region.Exclude(_selection);
+            region.Exclude(activeCutout);
         }
         g.FillRegion(dimBrush, region);
 
         if (!_selectionReady && !_isSelecting)
         {
-            DrawCrosshairGuides(g);
-            DrawOnboardingHint(g);
+            if (_hoveredSnapRect.Width > 0 && _hoveredSnapRect.Height > 0)
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using var snapPen = new Pen(OverlayToolbar.AccentCoral, 2.5f);
+                g.DrawRectangle(snapPen, _hoveredSnapRect);
+                DrawSnapBadge(g, _hoveredSnapRect, _hoveredSnapLabel);
+            }
+            else
+            {
+                DrawCrosshairGuides(g);
+            }
+
+            DrawTopSmartBar(g);
             return;
         }
 
@@ -807,38 +990,97 @@ public sealed class CaptureOverlayForm : Form
         g.DrawLine(guidePen, 0, _mousePos.Y, ClientSize.Width, _mousePos.Y);
     }
 
-    private void DrawOnboardingHint(Graphics g)
+    private void DrawSnapBadge(Graphics g, Rectangle snapRect, string label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        using var font = new Font("Segoe UI", 8.4f, FontStyle.Bold);
+        SizeF sz = g.MeasureString(label, font);
+        int w = Math.Min(snapRect.Width - S(16), (int)Math.Ceiling(sz.Width) + S(18));
+        if (w < S(60)) return;
+        int h = (int)Math.Ceiling(sz.Height) + S(8);
+
+        int x = snapRect.Left + S(10);
+        int y = snapRect.Top + S(10);
+        var badge = new Rectangle(x, y, w, h);
+
+        using var path = DrawingHelpers.CreateRoundedRectPath(badge, S(7));
+        using var bg = new SolidBrush(Color.FromArgb(228, 22, 22, 29));
+        using var border = new Pen(Color.FromArgb(180, 255, 84, 84), 1f);
+        using var sf = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap,
+            Trimming = StringTrimming.EllipsisCharacter
+        };
+
+        g.FillPath(bg, path);
+        g.DrawPath(border, path);
+        g.DrawString(label, font, Brushes.White, badge, sf);
+    }
+
+    private void DrawTopSmartBar(Graphics g)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-        const string hint = "Drag to select capture area   •   Press Esc to cancel";
-        using var font = new Font("Segoe UI", 10f, FontStyle.Regular);
-        SizeF textSize = g.MeasureString(hint, font);
-
-        int w = (int)Math.Ceiling(textSize.Width) + NativeUiHelper.Scale(38, _dpiScale);
-        int h = (int)Math.Ceiling(textSize.Height) + NativeUiHelper.Scale(18, _dpiScale);
-
-        var primary = Screen.PrimaryScreen?.Bounds ?? ClientRectangle;
-        int x = (primary.Left - Bounds.Left) + (primary.Width - w) / 2;
-        int y = (primary.Top - Bounds.Top) + NativeUiHelper.Scale(38, _dpiScale);
-
-        var shadow = new Rectangle(x, y + 4, w, h);
-        using (var sp = DrawingHelpers.CreateRoundedRectPath(shadow, h / 2))
-        using (var sb = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
+        var shadow = new Rectangle(_topBarRect.X, _topBarRect.Y + S(4), _topBarRect.Width, _topBarRect.Height);
+        using (var sp = DrawingHelpers.CreateRoundedRectPath(shadow, _topBarRect.Height / 2))
+        using (var sb = new SolidBrush(Color.FromArgb(95, 0, 0, 0)))
         {
             g.FillPath(sb, sp);
         }
 
-        var pill = new Rectangle(x, y, w, h);
-        using var path = DrawingHelpers.CreateRoundedRectPath(pill, h / 2);
-        using var bg = new SolidBrush(Color.FromArgb(236, 22, 22, 29));
-        using var border = new Pen(Color.FromArgb(175, 255, 84, 84), 1.2f);
-        g.FillPath(bg, path);
-        g.DrawPath(border, path);
+        using (var barPath = DrawingHelpers.CreateRoundedRectPath(_topBarRect, _topBarRect.Height / 2))
+        using (var bg = new SolidBrush(Color.FromArgb(240, 22, 22, 29)))
+        using (var border = new Pen(Color.FromArgb(165, 68, 68, 84), 1f))
+        {
+            g.FillPath(bg, barPath);
+            g.DrawPath(border, barPath);
+        }
 
-        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-        g.DrawString(hint, font, Brushes.White, pill, sf);
+        using var sfCenter = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        if (_activeBrowser != null)
+        {
+            using var btnFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+
+            // Button 1: Browser Tab (Viewport)
+            using (var p1 = DrawingHelpers.CreateRoundedRectPath(_topBtnBrowserTabRect, _topBtnBrowserTabRect.Height / 2))
+            using (var b1 = new SolidBrush(_topBarHover == TopBarHover.BrowserTab ? Color.FromArgb(255, 105, 105) : OverlayToolbar.AccentCoral))
+            {
+                g.FillPath(b1, p1);
+                g.DrawString("Browser Tab", btnFont, Brushes.White, _topBtnBrowserTabRect, sfCenter);
+            }
+
+            // Button 2: Full Page Scroll
+            using (var p2 = DrawingHelpers.CreateRoundedRectPath(_topBtnFullScrollRect, _topBtnFullScrollRect.Height / 2))
+            using (var b2 = new SolidBrush(_topBarHover == TopBarHover.FullPageScroll ? Color.FromArgb(50, 50, 64) : Color.FromArgb(36, 36, 48)))
+            using (var pen2 = new Pen(Color.FromArgb(80, 80, 100), 1f))
+            {
+                g.FillPath(b2, p2);
+                g.DrawPath(pen2, p2);
+                g.DrawString("Full Page Scroll", btnFont, Brushes.White, _topBtnFullScrollRect, sfCenter);
+            }
+
+            int hintLeft = _topBtnFullScrollRect.Right + S(12);
+            int hintW = _topBarRect.Right - hintLeft - S(12);
+            using var hintFont = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            using var hintBrush = new SolidBrush(Color.FromArgb(172, 172, 192));
+            g.DrawString("Click to snap  •  Drag  •  Esc", hintFont, hintBrush, new RectangleF(hintLeft, _topBarRect.Y, hintW, _topBarRect.Height), sfCenter);
+        }
+        else
+        {
+            using var hintFont = new Font("Segoe UI", 9.2f, FontStyle.Regular);
+            using var hintBrush = new SolidBrush(Color.FromArgb(228, 228, 240));
+            g.DrawString("Click window to snap   •   Drag to select   •   Esc", hintFont, hintBrush, _topBarRect, sfCenter);
+        }
     }
 
     private void DrawResizeHandles(Graphics g)
@@ -876,11 +1118,11 @@ public sealed class CaptureOverlayForm : Form
         using var font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
         SizeF sz = g.MeasureString(label, font);
 
-        int w = (int)Math.Ceiling(sz.Width) + NativeUiHelper.Scale(16, _dpiScale);
-        int h = (int)Math.Ceiling(sz.Height) + NativeUiHelper.Scale(8, _dpiScale);
+        int w = (int)Math.Ceiling(sz.Width) + S(16);
+        int h = (int)Math.Ceiling(sz.Height) + S(8);
         int x = _selection.Left;
-        int y = _selection.Top - h - NativeUiHelper.Scale(10, _dpiScale);
-        if (y < 8) y = _selection.Top + NativeUiHelper.Scale(10, _dpiScale);
+        int y = _selection.Top - h - S(10);
+        if (y < 8) y = _selection.Top + S(10);
 
         var rect = new Rectangle(x, y, w, h);
         using var path = DrawingHelpers.CreateRoundedRectPath(rect, 7);

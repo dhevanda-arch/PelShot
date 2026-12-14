@@ -13,7 +13,7 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly TrayPopupForm _popupMenu;
     private AboutForm? _aboutForm;
     private UpdateDialogForm? _updateForm;
-    private WebsiteCaptureForm? _websiteCaptureForm;
+    private ScrollCaptureResultForm? _scrollResultForm;
     private bool _isCapturing;
 
     public TrayAppContext()
@@ -24,7 +24,6 @@ public sealed class TrayAppContext : ApplicationContext
             _appIcon,
             IsStartupEnabled,
             StartCapture,
-            ShowWebsiteCapture,
             ToggleStartup,
             ShowCheckUpdates,
             ShowAbout,
@@ -33,37 +32,22 @@ public sealed class TrayAppContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = _appIcon,
-            Text = "PelShot — Ctrl+Shift+S (Screen) | Ctrl+Shift+W (Web)",
+            Text = "PelShot — Press Ctrl+Shift+S to capture",
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => StartCapture();
         _trayIcon.MouseUp += OnTrayMouseUp;
 
         _hotKey = new HotKeyManager();
-        _hotKey.HotKeyPressed += OnHotKeyPressed;
+        _hotKey.HotKeyPressed += StartCapture;
 
-        if (!_hotKey.Register(HotKeyManager.HotKeyCaptureScreen, HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.S))
+        if (!_hotKey.Register(HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.S))
         {
             MessageBox.Show(
                 "Could not register global shortcut Ctrl+Shift+S (it may already be in use by another app).\nYou can still capture by double-clicking the PelShot tray icon.",
                 "PelShot",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
-        }
-
-        // Best-effort secondary shortcut for Website Capture
-        _ = _hotKey.Register(HotKeyManager.HotKeyCaptureWebsite, HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.W);
-    }
-
-    private void OnHotKeyPressed(int id)
-    {
-        if (id == HotKeyManager.HotKeyCaptureScreen)
-        {
-            StartCapture();
-        }
-        else if (id == HotKeyManager.HotKeyCaptureWebsite)
-        {
-            ShowWebsiteCapture();
         }
     }
 
@@ -75,7 +59,7 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    private void StartCapture()
+    private async void StartCapture()
     {
         if (_isCapturing) return;
         _isCapturing = true;
@@ -87,19 +71,35 @@ public sealed class TrayAppContext : ApplicationContext
                 _popupMenu.Hide();
             }
 
+            // Detect visible windows & active browser BEFORE showing overlay
             Rectangle bounds = SystemInformation.VirtualScreen;
+            IntPtr fgHwnd = NativeUiHelper.GetForegroundWindow();
+            List<SnapTarget> targets = WindowDetector.CaptureVisibleTargets(bounds);
+            SnapTarget? activeBrowser = WindowDetector.FindActiveBrowser(targets, fgHwnd);
+
             using var screenBmp = new Bitmap(bounds.Width, bounds.Height);
             using (var g = Graphics.FromImage(screenBmp))
             {
                 g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
             }
 
-            using var overlay = new CaptureOverlayForm(screenBmp, bounds);
-            overlay.ShowDialog();
+            SnapTarget? requestedScrollTarget = null;
+            string? overlayStatus = null;
 
-            if (!string.IsNullOrEmpty(overlay.StatusMessage))
+            using (var overlay = new CaptureOverlayForm(screenBmp, bounds, targets, activeBrowser))
             {
-                ShowToast(overlay.StatusMessage);
+                overlay.ShowDialog();
+                requestedScrollTarget = overlay.RequestedScrollTarget;
+                overlayStatus = overlay.StatusMessage;
+            }
+
+            if (requestedScrollTarget != null)
+            {
+                await RunFullPageScrollCaptureAsync(requestedScrollTarget);
+            }
+            else if (!string.IsNullOrEmpty(overlayStatus))
+            {
+                ShowToast(overlayStatus);
             }
         }
         finally
@@ -108,21 +108,27 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    private void ShowWebsiteCapture()
+    private async Task RunFullPageScrollCaptureAsync(SnapTarget browserTarget)
     {
-        if (_popupMenu.Visible)
-        {
-            _popupMenu.Hide();
-        }
+        using var cts = new CancellationTokenSource();
+        using var progressForm = new ScrollProgressForm(cts);
+        progressForm.Show();
 
-        if (_websiteCaptureForm != null && !_websiteCaptureForm.IsDisposed)
-        {
-            _websiteCaptureForm.Activate();
-            return;
-        }
+        var progress = new Progress<string>(msg => progressForm.UpdateStatus(msg));
+        using var result = await ScrollingCapturer.CaptureActiveTabAsync(browserTarget, progress, cts.Token);
 
-        _websiteCaptureForm = new WebsiteCaptureForm(_appIcon, ShowToast);
-        _websiteCaptureForm.Show();
+        progressForm.Close();
+
+        if (result.IsSuccess && result.Image != null)
+        {
+            _scrollResultForm?.Dispose();
+            _scrollResultForm = new ScrollCaptureResultForm(_appIcon, result.Image, browserTarget.Title, ShowToast);
+            _scrollResultForm.Show();
+        }
+        else if (!string.IsNullOrEmpty(result.ErrorMessage))
+        {
+            ShowToast(result.ErrorMessage);
+        }
     }
 
     private static void ShowToast(string message)
@@ -190,7 +196,7 @@ public sealed class TrayAppContext : ApplicationContext
         _popupMenu.Dispose();
         _aboutForm?.Dispose();
         _updateForm?.Dispose();
-        _websiteCaptureForm?.Dispose();
+        _scrollResultForm?.Dispose();
         _hotKey.Dispose();
         Application.Exit();
     }

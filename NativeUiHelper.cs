@@ -4,7 +4,7 @@ namespace PelShot;
 
 public static class NativeUiHelper
 {
-    public const string AppVersion = "2.4.0";
+    public const string AppVersion = "2.5.0";
     public const string GitHubOwner = "dhevanda-arch";
     public const string GitHubRepo = "PelShot";
 
@@ -17,6 +17,24 @@ public static class NativeUiHelper
 
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     public static extern bool ReleaseCapture();
@@ -40,6 +58,40 @@ public static class NativeUiHelper
         catch
         {
             // Ignore on older Windows versions that do not support DWM corner attributes
+        }
+    }
+
+    public static void ForceActivateWindow(IntPtr targetHwnd)
+    {
+        try
+        {
+            IntPtr fgHwnd = GetForegroundWindow();
+            uint currentThread = GetCurrentThreadId();
+            uint fgThread = fgHwnd != IntPtr.Zero ? GetWindowThreadProcessId(fgHwnd, out _) : 0;
+
+            bool attached = false;
+            if (fgThread != 0 && fgThread != currentThread)
+            {
+                attached = AttachThreadInput(currentThread, fgThread, true);
+            }
+
+            try
+            {
+                BringWindowToTop(targetHwnd);
+                SetForegroundWindow(targetHwnd);
+                SetFocus(targetHwnd);
+            }
+            finally
+            {
+                if (attached)
+                {
+                    AttachThreadInput(currentThread, fgThread, false);
+                }
+            }
+        }
+        catch
+        {
+            SetForegroundWindow(targetHwnd);
         }
     }
 

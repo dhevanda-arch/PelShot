@@ -11,7 +11,6 @@ public sealed class TrayPopupForm : Form
     {
         None,
         Capture,
-        CaptureWebsite,
         Startup,
         CheckUpdates,
         About,
@@ -21,7 +20,6 @@ public sealed class TrayPopupForm : Form
     private readonly Icon _appIcon;
     private readonly Func<bool> _getStartupEnabled;
     private readonly Action _onCapture;
-    private readonly Action _onCaptureWebsite;
     private readonly Action _onToggleStartup;
     private readonly Action _onCheckUpdates;
     private readonly Action _onAbout;
@@ -29,7 +27,6 @@ public sealed class TrayPopupForm : Form
 
     private float _dpiScale = 1f;
     private Rectangle _captureRect;
-    private Rectangle _websiteRect;
     private Rectangle _startupRect;
     private Rectangle _updateRect;
     private Rectangle _aboutRect;
@@ -41,7 +38,6 @@ public sealed class TrayPopupForm : Form
         Icon appIcon,
         Func<bool> getStartupEnabled,
         Action onCapture,
-        Action onCaptureWebsite,
         Action onToggleStartup,
         Action onCheckUpdates,
         Action onAbout,
@@ -50,7 +46,6 @@ public sealed class TrayPopupForm : Form
         _appIcon = appIcon;
         _getStartupEnabled = getStartupEnabled;
         _onCapture = onCapture;
-        _onCaptureWebsite = onCaptureWebsite;
         _onToggleStartup = onToggleStartup;
         _onCheckUpdates = onCheckUpdates;
         _onAbout = onAbout;
@@ -82,10 +77,7 @@ public sealed class TrayPopupForm : Form
         int y = headerH + S(12);
 
         _captureRect = new Rectangle(pad, y, innerW, S(44));
-        y = _captureRect.Bottom + S(6);
-
-        _websiteRect = new Rectangle(pad, y, innerW, S(38));
-        y = _websiteRect.Bottom + S(12);
+        y = _captureRect.Bottom + S(12);
 
         _startupRect = new Rectangle(pad, y, innerW, S(40));
         y = _startupRect.Bottom + S(2);
@@ -151,7 +143,7 @@ public sealed class TrayPopupForm : Form
         _hoveredRow = MenuRow.None;
 
         Show();
-        NativeUiHelper.SetForegroundWindow(Handle);
+        NativeUiHelper.ForceActivateWindow(Handle);
         Activate();
         Invalidate();
     }
@@ -206,10 +198,6 @@ public sealed class TrayPopupForm : Form
                 Hide();
                 BeginInvoke(_onCapture);
                 break;
-            case MenuRow.CaptureWebsite:
-                Hide();
-                BeginInvoke(_onCaptureWebsite);
-                break;
             case MenuRow.Startup:
                 _onToggleStartup();
                 Invalidate();
@@ -232,7 +220,6 @@ public sealed class TrayPopupForm : Form
     private MenuRow HitTestRow(Point p)
     {
         if (_captureRect.Contains(p)) return MenuRow.Capture;
-        if (_websiteRect.Contains(p)) return MenuRow.CaptureWebsite;
         if (_startupRect.Contains(p)) return MenuRow.Startup;
         if (_updateRect.Contains(p)) return MenuRow.CheckUpdates;
         if (_aboutRect.Contains(p)) return MenuRow.About;
@@ -280,7 +267,6 @@ public sealed class TrayPopupForm : Form
             FormatFlags = StringFormatFlags.NoWrap
         };
 
-        // Brand Header
         int headerH = S(54);
         int iconSize = S(22);
         int iconY = (headerH - iconSize) / 2;
@@ -303,7 +289,7 @@ public sealed class TrayPopupForm : Form
             g.DrawLine(divPen, S(14), headerH, Width - S(14), headerH);
         }
 
-        // Hero Capture Screen Button
+        // Hero Capture Button
         bool capHover = _hoveredRow == MenuRow.Capture;
         using (var capPath = DrawingHelpers.CreateRoundedRectPath(_captureRect, S(10)))
         using (var capBrush = new LinearGradientBrush(
@@ -339,51 +325,29 @@ public sealed class TrayPopupForm : Form
             g.DrawString("Capture Screen", btnFont, Brushes.White, new RectangleF(labelLeft, _captureRect.Y, labelWidth, _captureRect.Height), sfLeft);
         }
 
-        // Row: Capture Website
         using var rowFont = new Font("Segoe UI", 9.2f, FontStyle.Regular);
         using var rowBrush = new SolidBrush(Color.FromArgb(234, 234, 244));
         Color mutedIcon = Color.FromArgb(176, 176, 196);
 
-        DrawRowHover(g, _websiteRect, _hoveredRow == MenuRow.CaptureWebsite, false);
-        DrawGlobeIcon(g, _websiteRect.X + S(12), _websiteRect.Y + (_websiteRect.Height - S(16)) / 2, OverlayToolbar.AccentCoral);
-        g.DrawString("Capture Website", rowFont, rowBrush, new RectangleF(_websiteRect.X + S(38), _websiteRect.Y, _websiteRect.Width - S(126), _websiteRect.Height), sfLeft);
-        using (var hintFont = new Font("Segoe UI", 7.8f, FontStyle.Regular))
-        using (var hintBrush = new SolidBrush(Color.FromArgb(128, 128, 148)))
-        {
-            g.DrawString("Ctrl+Shift+W", hintFont, hintBrush, new RectangleF(_websiteRect.Right - S(86), _websiteRect.Y, S(78), _websiteRect.Height), sfRight);
-        }
-
-        // Hairline divider between Capture tools and Settings
-        int midDivY = _websiteRect.Bottom + S(6);
-        using (var divPen = new Pen(Color.FromArgb(36, 36, 48), 1f))
-        {
-            g.DrawLine(divPen, S(14), midDivY, Width - S(14), midDivY);
-        }
-
-        // Row: Start with Windows
         DrawRowHover(g, _startupRect, _hoveredRow == MenuRow.Startup, false);
         DrawStartupIcon(g, _startupRect.X + S(12), _startupRect.Y + (_startupRect.Height - S(16)) / 2, mutedIcon);
         g.DrawString("Start with Windows", rowFont, rowBrush, new RectangleF(_startupRect.X + S(38), _startupRect.Y, _startupRect.Width - S(90), _startupRect.Height), sfLeft);
         DrawToggleSwitch(g, _startupRect.Right - S(46), _startupRect.Y + (_startupRect.Height - S(20)) / 2, _getStartupEnabled());
 
-        // Row: Check for Updates
         DrawRowHover(g, _updateRect, _hoveredRow == MenuRow.CheckUpdates, false);
         DrawUpdateIcon(g, _updateRect.X + S(12), _updateRect.Y + (_updateRect.Height - S(16)) / 2, mutedIcon);
         g.DrawString("Check for Updates", rowFont, rowBrush, new RectangleF(_updateRect.X + S(38), _updateRect.Y, _updateRect.Width - S(48), _updateRect.Height), sfLeft);
 
-        // Row: About PelShot
         DrawRowHover(g, _aboutRect, _hoveredRow == MenuRow.About, false);
         DrawInfoIcon(g, _aboutRect.X + S(12), _aboutRect.Y + (_aboutRect.Height - S(16)) / 2, mutedIcon);
         g.DrawString("About PelShot", rowFont, rowBrush, new RectangleF(_aboutRect.X + S(38), _aboutRect.Y, _aboutRect.Width - S(48), _aboutRect.Height), sfLeft);
 
-        // Hairline divider before Exit
         int divY = _aboutRect.Bottom + S(8);
         using (var divPen = new Pen(Color.FromArgb(42, 42, 54), 1f))
         {
             g.DrawLine(divPen, S(14), divY, Width - S(14), divY);
         }
 
-        // Row: Exit
         bool exitHover = _hoveredRow == MenuRow.Exit;
         DrawRowHover(g, _exitRect, exitHover, true);
         Color exitFg = exitHover ? Color.FromArgb(255, 118, 118) : Color.FromArgb(210, 162, 166);
@@ -430,14 +394,6 @@ public sealed class TrayPopupForm : Form
         g.DrawLine(pen, x + s11, y + s15, x + s15, y + s15);
         g.DrawLine(pen, x + s15, y + s15, x + s15, y + s11);
         g.DrawEllipse(pen, x + s5, y + s5, s5, s5);
-    }
-
-    private void DrawGlobeIcon(Graphics g, int x, int y, Color color)
-    {
-        using var pen = new Pen(color, NativeUiHelper.ScaleF(1.5f, _dpiScale));
-        g.DrawEllipse(pen, x + S(1), y + S(1), S(14), S(14));
-        g.DrawEllipse(pen, x + S(5), y + S(1), S(6), S(14));
-        g.DrawLine(pen, x + S(1), y + S(8), x + S(15), y + S(8));
     }
 
     private void DrawStartupIcon(Graphics g, int x, int y, Color color)
