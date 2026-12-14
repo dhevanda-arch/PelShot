@@ -5,7 +5,8 @@ namespace PelShot;
 public sealed class HotKeyManager : NativeWindow, IDisposable
 {
     private const int WmHotKey = 0x0312;
-    private const int HotKeyId = 9001;
+    private const int HotKeyIdCtrlShiftS = 9001;
+    private const int HotKeyIdPrintScreen = 9002;
 
     public const uint ModAlt = 0x0001;
     public const uint ModControl = 0x0002;
@@ -17,6 +18,8 @@ public sealed class HotKeyManager : NativeWindow, IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    private readonly List<int> _registeredIds = new();
+
     public event Action? HotKeyPressed;
 
     public HotKeyManager()
@@ -24,23 +27,63 @@ public sealed class HotKeyManager : NativeWindow, IDisposable
         CreateHandle(new CreateParams());
     }
 
-    public bool Register(uint modifiers, Keys key)
+    public List<string> ApplyMode(ShortcutMode mode)
     {
-        return RegisterHotKey(Handle, HotKeyId, modifiers, (uint)key);
+        UnregisterAll();
+        var failed = new List<string>();
+
+        if (mode is ShortcutMode.CtrlShiftS or ShortcutMode.Both)
+        {
+            if (RegisterHotKey(Handle, HotKeyIdCtrlShiftS, ModControl | ModShift, (uint)Keys.S))
+            {
+                _registeredIds.Add(HotKeyIdCtrlShiftS);
+            }
+            else
+            {
+                failed.Add("Ctrl+Shift+S");
+            }
+        }
+
+        if (mode is ShortcutMode.PrintScreen or ShortcutMode.Both)
+        {
+            if (RegisterHotKey(Handle, HotKeyIdPrintScreen, 0, (uint)Keys.PrintScreen))
+            {
+                _registeredIds.Add(HotKeyIdPrintScreen);
+            }
+            else
+            {
+                failed.Add("PrintScreen");
+            }
+        }
+
+        return failed;
+    }
+
+    public void UnregisterAll()
+    {
+        foreach (int id in _registeredIds)
+        {
+            UnregisterHotKey(Handle, id);
+        }
+        _registeredIds.Clear();
     }
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WmHotKey && m.WParam.ToInt32() == HotKeyId)
+        if (m.Msg == WmHotKey)
         {
-            HotKeyPressed?.Invoke();
+            int id = m.WParam.ToInt32();
+            if (_registeredIds.Contains(id))
+            {
+                HotKeyPressed?.Invoke();
+            }
         }
         base.WndProc(ref m);
     }
 
     public void Dispose()
     {
-        UnregisterHotKey(Handle, HotKeyId);
+        UnregisterAll();
         DestroyHandle();
     }
 }

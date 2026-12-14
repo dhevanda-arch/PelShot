@@ -18,6 +18,7 @@ public enum ToolbarAction
     ThicknessCycle,
     Undo,
     Redo,
+    ScrollCapture,
     Copy,
     Save,
     Cancel
@@ -92,7 +93,8 @@ public sealed class OverlayToolbar
             new() { Action = ToolbarAction.Undo, Tooltip = "Undo (Ctrl+Z)", IsSeparatorBefore = true },
             new() { Action = ToolbarAction.Redo, Tooltip = "Redo (Ctrl+Y)" },
 
-            new() { Action = ToolbarAction.Copy, Tooltip = "Copy to Clipboard (Ctrl+C)", IsSeparatorBefore = true, IsPrimary = true, LogicalWidth = 78 },
+            new() { Action = ToolbarAction.ScrollCapture, Tooltip = "Scroll Capture Region", IsSeparatorBefore = true },
+            new() { Action = ToolbarAction.Copy, Tooltip = "Copy to Clipboard (Ctrl+C)", IsPrimary = true, LogicalWidth = 78 },
             new() { Action = ToolbarAction.Save, Tooltip = "Save Image (Ctrl+S)", IsSuccess = true, LogicalWidth = 76 },
             new() { Action = ToolbarAction.Cancel, Tooltip = "Cancel (Esc)", IsDanger = true }
         };
@@ -654,6 +656,15 @@ public sealed class OverlayToolbar
                 g.DrawLine(pen, cx + S(1), cy - S(3), cx + S(6), cy - S(3));
                 g.DrawLine(pen, cx + S(6), cy - S(3), cx + S(3), cy - S(6));
                 g.DrawLine(pen, cx + S(6), cy - S(3), cx + S(3), cy);
+                break;
+
+            case ToolbarAction.ScrollCapture:
+                {
+                    g.DrawLine(pen, cx, cy - S(7), cx, cy + S(6));
+                    g.DrawLine(pen, cx - S(4), cy + S(2), cx, cy + S(6));
+                    g.DrawLine(pen, cx + S(4), cy + S(2), cx, cy + S(6));
+                    g.DrawLine(pen, cx - S(5), cy - S(7), cx + S(5), cy - S(7));
+                }
                 break;
 
             case ToolbarAction.Copy:

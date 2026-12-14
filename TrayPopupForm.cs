@@ -12,6 +12,7 @@ public sealed class TrayPopupForm : Form
         None,
         Capture,
         Startup,
+        Shortcut,
         CheckUpdates,
         About,
         Exit
@@ -19,15 +20,20 @@ public sealed class TrayPopupForm : Form
 
     private readonly Icon _appIcon;
     private readonly Func<bool> _getStartupEnabled;
+    private readonly Func<ShortcutMode> _getShortcutMode;
     private readonly Action _onCapture;
     private readonly Action _onToggleStartup;
+    private readonly Action _onCycleShortcut;
     private readonly Action _onCheckUpdates;
     private readonly Action _onAbout;
     private readonly Action _onExit;
+    private readonly System.Windows.Forms.Timer _outsideClickTimer;
 
+    private DateTime _shownAtUtc;
     private float _dpiScale = 1f;
     private Rectangle _captureRect;
     private Rectangle _startupRect;
+    private Rectangle _shortcutRect;
     private Rectangle _updateRect;
     private Rectangle _aboutRect;
     private Rectangle _exitRect;
@@ -37,16 +43,20 @@ public sealed class TrayPopupForm : Form
     public TrayPopupForm(
         Icon appIcon,
         Func<bool> getStartupEnabled,
+        Func<ShortcutMode> getShortcutMode,
         Action onCapture,
         Action onToggleStartup,
+        Action onCycleShortcut,
         Action onCheckUpdates,
         Action onAbout,
         Action onExit)
     {
         _appIcon = appIcon;
         _getStartupEnabled = getStartupEnabled;
+        _getShortcutMode = getShortcutMode;
         _onCapture = onCapture;
         _onToggleStartup = onToggleStartup;
+        _onCycleShortcut = onCycleShortcut;
         _onCheckUpdates = onCheckUpdates;
         _onAbout = onAbout;
         _onExit = onExit;
@@ -60,6 +70,10 @@ public sealed class TrayPopupForm : Form
         KeyPreview = true;
         BackColor = Color.FromArgb(20, 20, 27);
 
+        // Reliable outside-click dismissal even when Windows taskbar retains focus
+        _outsideClickTimer = new System.Windows.Forms.Timer { Interval = 50 };
+        _outsideClickTimer.Tick += OnOutsideClickTick;
+
         RecalculateLayout();
     }
 
@@ -69,7 +83,7 @@ public sealed class TrayPopupForm : Form
     {
         _dpiScale = Math.Max(1f, DeviceDpi / 96f);
 
-        int w = S(304);
+        int w = S(312);
         int pad = S(14);
         int innerW = w - pad * 2;
 
@@ -81,6 +95,9 @@ public sealed class TrayPopupForm : Form
 
         _startupRect = new Rectangle(pad, y, innerW, S(40));
         y = _startupRect.Bottom + S(2);
+
+        _shortcutRect = new Rectangle(pad, y, innerW, S(38));
+        y = _shortcutRect.Bottom + S(2);
 
         _updateRect = new Rectangle(pad, y, innerW, S(38));
         y = _updateRect.Bottom + S(2);
@@ -141,24 +158,69 @@ public sealed class TrayPopupForm : Form
 
         Location = new Point(x, y);
         _hoveredRow = MenuRow.None;
+        _shownAtUtc = DateTime.UtcNow;
 
         Show();
         NativeUiHelper.ForceActivateWindow(Handle);
         Activate();
+        _outsideClickTimer.Start();
         Invalidate();
+    }
+
+    private void OnOutsideClickTick(object? sender, EventArgs e)
+    {
+        if (!Visible)
+        {
+            _outsideClickTimer.Stop();
+            return;
+        }
+
+        double elapsedMs = (DateTime.UtcNow - _shownAtUtc).TotalMilliseconds;
+        if (elapsedMs < 200) return;
+
+        // Close immediately if user clicks anywhere outside the popup bounds
+        if (NativeUiHelper.IsAnyMouseButtonPressed() && !Bounds.Contains(Cursor.Position))
+        {
+            HidePopup();
+            return;
+        }
+
+        // Also close if another window took foreground focus after activation
+        if (elapsedMs > 400 && NativeUiHelper.GetForegroundWindow() != Handle)
+        {
+            HidePopup();
+        }
+    }
+
+    private void HidePopup()
+    {
+        _outsideClickTimer.Stop();
+        if (Visible)
+        {
+            Hide();
+        }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible)
+        {
+            _outsideClickTimer.Stop();
+        }
     }
 
     protected override void OnDeactivate(EventArgs e)
     {
         base.OnDeactivate(e);
-        Hide();
+        HidePopup();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Escape)
         {
-            Hide();
+            HidePopup();
             return;
         }
         base.OnKeyDown(e);
@@ -195,23 +257,27 @@ public sealed class TrayPopupForm : Form
         switch (hit)
         {
             case MenuRow.Capture:
-                Hide();
+                HidePopup();
                 BeginInvoke(_onCapture);
                 break;
             case MenuRow.Startup:
                 _onToggleStartup();
                 Invalidate();
                 break;
+            case MenuRow.Shortcut:
+                _onCycleShortcut();
+                Invalidate();
+                break;
             case MenuRow.CheckUpdates:
-                Hide();
+                HidePopup();
                 BeginInvoke(_onCheckUpdates);
                 break;
             case MenuRow.About:
-                Hide();
+                HidePopup();
                 BeginInvoke(_onAbout);
                 break;
             case MenuRow.Exit:
-                Hide();
+                HidePopup();
                 BeginInvoke(_onExit);
                 break;
         }
@@ -221,6 +287,7 @@ public sealed class TrayPopupForm : Form
     {
         if (_captureRect.Contains(p)) return MenuRow.Capture;
         if (_startupRect.Contains(p)) return MenuRow.Startup;
+        if (_shortcutRect.Contains(p)) return MenuRow.Shortcut;
         if (_updateRect.Contains(p)) return MenuRow.CheckUpdates;
         if (_aboutRect.Contains(p)) return MenuRow.About;
         if (_exitRect.Contains(p)) return MenuRow.Exit;
@@ -267,6 +334,7 @@ public sealed class TrayPopupForm : Form
             FormatFlags = StringFormatFlags.NoWrap
         };
 
+        // Brand Header
         int headerH = S(54);
         int iconSize = S(22);
         int iconY = (headerH - iconSize) / 2;
@@ -290,6 +358,7 @@ public sealed class TrayPopupForm : Form
         }
 
         // Hero Capture Button
+        ShortcutMode mode = _getShortcutMode();
         bool capHover = _hoveredRow == MenuRow.Capture;
         using (var capPath = DrawingHelpers.CreateRoundedRectPath(_captureRect, S(10)))
         using (var capBrush = new LinearGradientBrush(
@@ -304,9 +373,9 @@ public sealed class TrayPopupForm : Form
         int capIconY = _captureRect.Y + (_captureRect.Height - S(16)) / 2;
         DrawCaptureIcon(g, _captureRect.X + S(14), capIconY, Color.White);
 
-        using (var keyFont = new Font("Segoe UI", 7.8f, FontStyle.Bold))
+        using (var keyFont = new Font("Segoe UI", 7.6f, FontStyle.Bold))
         {
-            const string shortcutLabel = "Ctrl+Shift+S";
+            string shortcutLabel = AppSettings.GetShortPillLabel(mode);
             SizeF keySz = g.MeasureString(shortcutLabel, keyFont);
             int keyW = (int)Math.Ceiling(keySz.Width) + S(14);
             int keyH = S(22);
@@ -329,15 +398,37 @@ public sealed class TrayPopupForm : Form
         using var rowBrush = new SolidBrush(Color.FromArgb(234, 234, 244));
         Color mutedIcon = Color.FromArgb(176, 176, 196);
 
+        // Row: Start with Windows
         DrawRowHover(g, _startupRect, _hoveredRow == MenuRow.Startup, false);
         DrawStartupIcon(g, _startupRect.X + S(12), _startupRect.Y + (_startupRect.Height - S(16)) / 2, mutedIcon);
         g.DrawString("Start with Windows", rowFont, rowBrush, new RectangleF(_startupRect.X + S(38), _startupRect.Y, _startupRect.Width - S(90), _startupRect.Height), sfLeft);
         DrawToggleSwitch(g, _startupRect.Right - S(46), _startupRect.Y + (_startupRect.Height - S(20)) / 2, _getStartupEnabled());
 
+        // Row: Shortcut selector (cycles Ctrl+Shift+S -> PrtSc -> Both)
+        DrawRowHover(g, _shortcutRect, _hoveredRow == MenuRow.Shortcut, false);
+        DrawKeyboardIcon(g, _shortcutRect.X + S(12), _shortcutRect.Y + (_shortcutRect.Height - S(16)) / 2, mutedIcon);
+        g.DrawString("Shortcut", rowFont, rowBrush, new RectangleF(_shortcutRect.X + S(38), _shortcutRect.Y, S(100), _shortcutRect.Height), sfLeft);
+        using (var pillFont = new Font("Segoe UI", 7.8f, FontStyle.Bold))
+        {
+            string modeText = AppSettings.GetShortPillLabel(mode);
+            SizeF msz = g.MeasureString(modeText, pillFont);
+            int pw = (int)Math.Ceiling(msz.Width) + S(16);
+            int ph = S(22);
+            var pillRect = new Rectangle(_shortcutRect.Right - pw - S(8), _shortcutRect.Y + (_shortcutRect.Height - ph) / 2, pw, ph);
+            using var pp = DrawingHelpers.CreateRoundedRectPath(pillRect, S(6));
+            using var pb = new SolidBrush(_hoveredRow == MenuRow.Shortcut ? OverlayToolbar.AccentCoral : Color.FromArgb(36, 36, 48));
+            using var pPen = new Pen(Color.FromArgb(64, 64, 82), 1f);
+            g.FillPath(pb, pp);
+            if (_hoveredRow != MenuRow.Shortcut) g.DrawPath(pPen, pp);
+            g.DrawString(modeText, pillFont, Brushes.White, pillRect, sfCenter);
+        }
+
+        // Row: Check for Updates
         DrawRowHover(g, _updateRect, _hoveredRow == MenuRow.CheckUpdates, false);
         DrawUpdateIcon(g, _updateRect.X + S(12), _updateRect.Y + (_updateRect.Height - S(16)) / 2, mutedIcon);
         g.DrawString("Check for Updates", rowFont, rowBrush, new RectangleF(_updateRect.X + S(38), _updateRect.Y, _updateRect.Width - S(48), _updateRect.Height), sfLeft);
 
+        // Row: About PelShot
         DrawRowHover(g, _aboutRect, _hoveredRow == MenuRow.About, false);
         DrawInfoIcon(g, _aboutRect.X + S(12), _aboutRect.Y + (_aboutRect.Height - S(16)) / 2, mutedIcon);
         g.DrawString("About PelShot", rowFont, rowBrush, new RectangleF(_aboutRect.X + S(38), _aboutRect.Y, _aboutRect.Width - S(48), _aboutRect.Height), sfLeft);
@@ -348,6 +439,7 @@ public sealed class TrayPopupForm : Form
             g.DrawLine(divPen, S(14), divY, Width - S(14), divY);
         }
 
+        // Row: Exit
         bool exitHover = _hoveredRow == MenuRow.Exit;
         DrawRowHover(g, _exitRect, exitHover, true);
         Color exitFg = exitHover ? Color.FromArgb(255, 118, 118) : Color.FromArgb(210, 162, 166);
@@ -403,6 +495,16 @@ public sealed class TrayPopupForm : Form
         g.DrawLine(pen, x + S(8), y, x + S(8), y + S(7));
     }
 
+    private void DrawKeyboardIcon(Graphics g, int x, int y, Color color)
+    {
+        using var pen = new Pen(color, NativeUiHelper.ScaleF(1.5f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawRectangle(pen, x + S(1), y + S(3), S(14), S(10));
+        g.DrawLine(pen, x + S(4), y + S(6), x + S(5), y + S(6));
+        g.DrawLine(pen, x + S(8), y + S(6), x + S(9), y + S(6));
+        g.DrawLine(pen, x + S(12), y + S(6), x + S(12), y + S(6));
+        g.DrawLine(pen, x + S(5), y + S(10), x + S(11), y + S(10));
+    }
+
     private void DrawUpdateIcon(Graphics g, int x, int y, Color color)
     {
         using var pen = new Pen(color, NativeUiHelper.ScaleF(1.6f, _dpiScale)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
@@ -429,5 +531,15 @@ public sealed class TrayPopupForm : Form
         g.DrawLine(pen, x + S(6), y + S(8), x + S(14), y + S(8));
         g.DrawLine(pen, x + S(11), y + S(5), x + S(14), y + S(8));
         g.DrawLine(pen, x + S(11), y + S(11), x + S(14), y + S(8));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _outsideClickTimer.Stop();
+            _outsideClickTimer.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }

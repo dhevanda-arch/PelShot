@@ -9,7 +9,7 @@ public sealed class AboutForm : Form
 
     private static readonly (string Key, string Label)[] Shortcuts = new (string, string)[]
     {
-        ("Ctrl + Shift + S", "Smart capture (Screen / Browser)"),
+        ("Ctrl+Shift+S / PrtSc", "Smart capture (configurable)"),
         ("Click / Drag", "Snap window/tab or select area"),
         ("V / P / L / A", "Select, Pen, Line, Arrow"),
         ("R / H / T / B", "Rectangle, Highlight, Text, Blur"),

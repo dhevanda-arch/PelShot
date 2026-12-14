@@ -63,6 +63,7 @@ public sealed class CaptureOverlayForm : Form
 
     public string? StatusMessage { get; private set; }
     public SnapTarget? RequestedScrollTarget { get; private set; }
+    public Rectangle RequestedScrollRegion { get; private set; }
 
     public CaptureOverlayForm(Bitmap screenBitmap, Rectangle virtualBounds, List<SnapTarget> snapTargets, SnapTarget? activeBrowser)
     {
@@ -587,6 +588,13 @@ public sealed class CaptureOverlayForm : Form
             case ToolbarAction.Redo:
                 RedoAnnotation();
                 break;
+            case ToolbarAction.ScrollCapture:
+                if (_selectionReady && _selection.Width > 80 && _selection.Height > 100)
+                {
+                    RequestedScrollRegion = new Rectangle(Bounds.X + _selection.X, Bounds.Y + _selection.Y, _selection.Width, _selection.Height);
+                    Close();
+                }
+                return;
             case ToolbarAction.Copy:
                 CopyToClipboard();
                 return;

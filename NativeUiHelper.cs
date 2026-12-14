@@ -4,9 +4,13 @@ namespace PelShot;
 
 public static class NativeUiHelper
 {
-    public const string AppVersion = "2.5.0";
+    public const string AppVersion = "2.6.0";
     public const string GitHubOwner = "dhevanda-arch";
     public const string GitHubRepo = "PelShot";
+
+    public const int VkLButton = 0x01;
+    public const int VkRButton = 0x02;
+    public const int VkMButton = 0x04;
 
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwcpRound = 2;
@@ -20,6 +24,9 @@ public static class NativeUiHelper
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
@@ -93,6 +100,13 @@ public static class NativeUiHelper
         {
             SetForegroundWindow(targetHwnd);
         }
+    }
+
+    public static bool IsAnyMouseButtonPressed()
+    {
+        return (GetAsyncKeyState(VkLButton) & 0x8000) != 0
+            || (GetAsyncKeyState(VkRButton) & 0x8000) != 0
+            || (GetAsyncKeyState(VkMButton) & 0x8000) != 0;
     }
 
     public static Icon LoadAppIcon()

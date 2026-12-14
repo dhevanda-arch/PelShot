@@ -7,6 +7,7 @@ public sealed class TrayAppContext : ApplicationContext
     private const string StartupRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AppName = "PelShot";
 
+    private readonly AppSettings _settings;
     private readonly Icon _appIcon;
     private readonly NotifyIcon _trayIcon;
     private readonly HotKeyManager _hotKey;
@@ -14,17 +15,21 @@ public sealed class TrayAppContext : ApplicationContext
     private AboutForm? _aboutForm;
     private UpdateDialogForm? _updateForm;
     private ScrollCaptureResultForm? _scrollResultForm;
+    private System.Windows.Forms.Timer? _startupToastTimer;
     private bool _isCapturing;
 
-    public TrayAppContext()
+    public TrayAppContext(bool showUpdatedToast = false)
     {
+        _settings = AppSettings.Load();
         _appIcon = NativeUiHelper.LoadAppIcon();
 
         _popupMenu = new TrayPopupForm(
             _appIcon,
             IsStartupEnabled,
+            () => _settings.ShortcutMode,
             StartCapture,
             ToggleStartup,
+            CycleShortcutMode,
             ShowCheckUpdates,
             ShowAbout,
             ExitApp);
@@ -32,7 +37,7 @@ public sealed class TrayAppContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = _appIcon,
-            Text = "PelShot — Press Ctrl+Shift+S to capture",
+            Text = BuildTrayTooltip(_settings.ShortcutMode),
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => StartCapture();
@@ -41,14 +46,63 @@ public sealed class TrayAppContext : ApplicationContext
         _hotKey = new HotKeyManager();
         _hotKey.HotKeyPressed += StartCapture;
 
-        if (!_hotKey.Register(HotKeyManager.ModControl | HotKeyManager.ModShift, Keys.S))
+        var failed = _hotKey.ApplyMode(_settings.ShortcutMode);
+        if (failed.Count > 0)
         {
-            MessageBox.Show(
-                "Could not register global shortcut Ctrl+Shift+S (it may already be in use by another app).\nYou can still capture by double-clicking the PelShot tray icon.",
-                "PelShot",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
+            ShowShortcutWarning(failed);
         }
+
+        if (showUpdatedToast)
+        {
+            _startupToastTimer = new System.Windows.Forms.Timer { Interval = 450 };
+            _startupToastTimer.Tick += (_, _) =>
+            {
+                _startupToastTimer?.Stop();
+                _startupToastTimer?.Dispose();
+                _startupToastTimer = null;
+                ShowToast($"PelShot updated to v{NativeUiHelper.AppVersion}", 3200);
+            };
+            _startupToastTimer.Start();
+        }
+    }
+
+    private static string BuildTrayTooltip(ShortcutMode mode) => mode switch
+    {
+        ShortcutMode.PrintScreen => "PelShot — Press PrintScreen to capture",
+        ShortcutMode.Both => "PelShot — Ctrl+Shift+S or PrtSc to capture",
+        _ => "PelShot — Press Ctrl+Shift+S to capture"
+    };
+
+    private void CycleShortcutMode()
+    {
+        _settings.ShortcutMode = AppSettings.NextMode(_settings.ShortcutMode);
+        _settings.Save();
+
+        var failed = _hotKey.ApplyMode(_settings.ShortcutMode);
+        _trayIcon.Text = BuildTrayTooltip(_settings.ShortcutMode);
+
+        if (failed.Count > 0)
+        {
+            ShowToast($"Could not bind {string.Join(", ", failed)} (in use by Windows/another app).", 3200);
+        }
+        else
+        {
+            ShowToast($"Shortcut set to {AppSettings.GetDisplayLabel(_settings.ShortcutMode)}.", 2000);
+        }
+    }
+
+    private static void ShowShortcutWarning(List<string> failed)
+    {
+        string list = string.Join(", ", failed);
+        string extra = failed.Contains("PrintScreen")
+            ? "\nTip: Disable 'Use the Print Screen key to open screen capture' in Windows Settings > Accessibility > Keyboard."
+            : string.Empty;
+
+        MessageBox.Show(
+            $"Could not register global shortcut: {list} (already in use by another app).{extra}\nYou can still capture by double-clicking the PelShot tray icon.",
+            "PelShot",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
     }
 
     private void OnTrayMouseUp(object? sender, MouseEventArgs e)
@@ -71,7 +125,6 @@ public sealed class TrayAppContext : ApplicationContext
                 _popupMenu.Hide();
             }
 
-            // Detect visible windows & active browser BEFORE showing overlay
             Rectangle bounds = SystemInformation.VirtualScreen;
             IntPtr fgHwnd = NativeUiHelper.GetForegroundWindow();
             List<SnapTarget> targets = WindowDetector.CaptureVisibleTargets(bounds);
@@ -84,18 +137,24 @@ public sealed class TrayAppContext : ApplicationContext
             }
 
             SnapTarget? requestedScrollTarget = null;
+            Rectangle requestedScrollRegion = Rectangle.Empty;
             string? overlayStatus = null;
 
             using (var overlay = new CaptureOverlayForm(screenBmp, bounds, targets, activeBrowser))
             {
                 overlay.ShowDialog();
                 requestedScrollTarget = overlay.RequestedScrollTarget;
+                requestedScrollRegion = overlay.RequestedScrollRegion;
                 overlayStatus = overlay.StatusMessage;
             }
 
             if (requestedScrollTarget != null)
             {
-                await RunFullPageScrollCaptureAsync(requestedScrollTarget);
+                await RunScrollCaptureAsync(requestedScrollTarget.ScreenContentBounds, requestedScrollTarget.WindowHandle, requestedScrollTarget.Title);
+            }
+            else if (requestedScrollRegion.Width > 80 && requestedScrollRegion.Height > 100)
+            {
+                await RunScrollCaptureAsync(requestedScrollRegion, IntPtr.Zero, "Selected Region");
             }
             else if (!string.IsNullOrEmpty(overlayStatus))
             {
@@ -108,21 +167,21 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    private async Task RunFullPageScrollCaptureAsync(SnapTarget browserTarget)
+    private async Task RunScrollCaptureAsync(Rectangle screenRegion, IntPtr focusHwnd, string title)
     {
         using var cts = new CancellationTokenSource();
         using var progressForm = new ScrollProgressForm(cts);
         progressForm.Show();
 
         var progress = new Progress<string>(msg => progressForm.UpdateStatus(msg));
-        using var result = await ScrollingCapturer.CaptureActiveTabAsync(browserTarget, progress, cts.Token);
+        using var result = await ScrollingCapturer.CaptureRegionAsync(screenRegion, focusHwnd, progress, cts.Token);
 
         progressForm.Close();
 
         if (result.IsSuccess && result.Image != null)
         {
             _scrollResultForm?.Dispose();
-            _scrollResultForm = new ScrollCaptureResultForm(_appIcon, result.Image, browserTarget.Title, ShowToast);
+            _scrollResultForm = new ScrollCaptureResultForm(_appIcon, result.Image, title, msg => ShowToast(msg));
             _scrollResultForm.Show();
         }
         else if (!string.IsNullOrEmpty(result.ErrorMessage))
@@ -131,9 +190,9 @@ public sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    private static void ShowToast(string message)
+    private static void ShowToast(string message, int durationMs = 2000)
     {
-        var toast = new ToastForm("PelShot", message);
+        var toast = new ToastForm("PelShot", message, durationMs);
         toast.Show();
     }
 
@@ -191,6 +250,8 @@ public sealed class TrayAppContext : ApplicationContext
 
     private void ExitApp()
     {
+        _startupToastTimer?.Stop();
+        _startupToastTimer?.Dispose();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
         _popupMenu.Dispose();
